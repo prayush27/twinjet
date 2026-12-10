@@ -14,7 +14,7 @@ $ twinjet status
   → switching engines… work continues in Codex
 ```
 
-> **Status:** planning. No code yet. Everything we know so far is in [`docs/`](docs/).
+> **Status:** all four risky pieces proven in a spike (Dec 10, 2026); v0.1 next. Notes are in [`docs/`](docs/), and spike results are in [`docs/spike-results.md`](docs/spike-results.md).
 
 ## What it does (planned)
 
