@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 
-THRESHOLD = float(os.environ.get("TWINJET_THRESHOLD", "70"))  # 97 in the real tool
+THRESHOLD = float(os.environ.get("TWINJET_THRESHOLD", "95"))  # adjustable; 95 by default
 HOME = os.path.expanduser("~/.twinjet")
 STATE = os.path.join(HOME, "state.json")
 
