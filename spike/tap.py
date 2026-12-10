@@ -35,7 +35,7 @@ def save_state(state):
 
 DIALOG = '''on run argv
   set r to display dialog (item 1 of argv) buttons {"Not now", "Continue in Codex"} ¬
-    default button "Continue in Codex" with title "Twinjet ✈️" giving up after 120
+    default button "Continue in Codex" with title "Twinjet" giving up after 120
   if gave up of r then return "timeout"
   return button returned of r
 end run'''
@@ -69,6 +69,9 @@ def ask(session, pct, resets_at, cwd, transcript=""):
         r = handoff.launch_codex(cwd, os.path.join(out, "codex-prompt.txt"))
         with open(os.path.join(HOME, "answers.log"), "a") as f:
             f.write(f"{time.strftime('%H:%M:%S')} handoff={out} launched={r.returncode == 0}\n")
+        if r.returncode == 0 and resets_at:
+            import back
+            back.start_waiter(int(resets_at), cwd, out)  # asks to switch back after Claude resets
 
 
 def main():
@@ -95,7 +98,7 @@ def main():
         save_state(state)
         ask_in_background(session, pct, resets_at, cwd, d.get("transcript_path"))
 
-    print(f"✈️  Twinjet: Claude at {pct:.0f}% · continue in Codex?")
+    print(f"Twinjet: Claude at {pct:.0f}% · continue in Codex?")
 
 
 if __name__ == "__main__":

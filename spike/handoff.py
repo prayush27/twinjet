@@ -225,6 +225,26 @@ def git_info(cwd, since_iso):
     return g
 
 
+def find_markers(g, cwd):
+    """TODO/FIXME/XXX/HACK notes in newly added code: hard evidence of unfinished work."""
+    markers = []
+    if not g.get("is_repo"):
+        return markers
+    cur = None
+    for line in (g.get("diff") or "").splitlines():
+        if line.startswith("+++ b/"):
+            cur = line[6:]
+        elif line.startswith("+") and not line.startswith("+++") and re.search(r"\b(TODO|FIXME|XXX|HACK)\b", line):
+            markers.append((cur, line[1:].strip()))
+    for u in g.get("untracked", [])[:50]:
+        p = os.path.join(cwd, u)
+        if os.path.isfile(p) and os.path.getsize(p) < 200_000:
+            for ln in open(p, errors="replace"):
+                if re.search(r"\b(TODO|FIXME|XXX|HACK)\b", ln):
+                    markers.append((u, ln.strip()))
+    return markers
+
+
 # ---------------------------------------------------------------- tests
 def detect_test_command(cwd):
     pj = os.path.join(cwd, "package.json")
@@ -320,20 +340,7 @@ def build(cwd, transcript, run_test=True, model_hint=None):
     outside = [f for f in t["edited"] if f.startswith("/")]
     g = git_info(cwd, t["start"])
     tests = run_tests(cwd, run_test)
-    markers = []
-    if g.get("is_repo"):
-        cur = None
-        for line in (g.get("diff") or "").splitlines():
-            if line.startswith("+++ b/"):
-                cur = line[6:]
-            elif line.startswith("+") and not line.startswith("+++") and re.search(r"\b(TODO|FIXME|XXX|HACK)\b", line):
-                markers.append((cur, line[1:].strip()))
-        for u in g.get("untracked", [])[:50]:
-            p = os.path.join(cwd, u)
-            if os.path.isfile(p) and os.path.getsize(p) < 200_000:
-                for ln in open(p, errors="replace"):
-                    if re.search(r"\b(TODO|FIXME|XXX|HACK)\b", ln):
-                        markers.append((u, ln.strip()))
+    markers = find_markers(g, cwd)
     rules = read_rules(cwd, g.get("root"))
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out = os.path.join(HOME, "handoffs", f"{project}-{stamp}")
@@ -512,7 +519,10 @@ def build(cwd, transcript, run_test=True, model_hint=None):
 
 def launch_codex(cwd, prompt_file):
     """Open a new terminal tab in the project and start interactive Codex with the prompt."""
-    cmd = f"cd {shlex.quote(cwd)} && codex \"$(cat {shlex.quote(prompt_file)})\""
+    return open_terminal(f"cd {shlex.quote(cwd)} && codex \"$(cat {shlex.quote(prompt_file)})\"")
+
+
+def open_terminal(cmd):
     app = os.environ.get("TERM_PROGRAM", "")
     if app == "iTerm.app":
         script = ('on run argv\n tell application "iTerm"\n activate\n'

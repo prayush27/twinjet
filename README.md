@@ -1,4 +1,4 @@
-# Twinjet ✈️
+# Twinjet
 
 **Two engines. Zero downtime.**
 
