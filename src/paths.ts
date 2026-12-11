@@ -21,5 +21,5 @@ export function paths() {
 export function ensureDirs(): void {
   const p = paths();
   for (const d of [p.home, p.runs, p.handoffs, p.pending]) fs.mkdirSync(d, { recursive: true, mode: 0o700 });
-  if (fs.statSync(p.home).mode & 0o077) fs.chmodSync(p.home, 0o700);
+  try { if (fs.statSync(p.home).mode & 0o077) fs.chmodSync(p.home, 0o700); } catch {} // not ours (e.g. after sudo): leave it
 }

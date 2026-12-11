@@ -284,3 +284,13 @@ test("e2e: a user-passed --session-id is used as is, not duplicated", async () =
   assert.equal(a.filter((x) => x === "--session-id").length, 1);
   assert.match(t.text(), /Continue in Codex\?/);
 });
+
+test("e2e: Twinjet home not writable -> one line, plain Claude, Claude's code", async () => {
+  const home = path.join(tmp, "home");
+  fs.writeFileSync(home, ""); // a file where the folder should be
+  const t = terminal([]);
+  const code = await runTwinjet([], { ...t, env: env({ FAKE_PCT: "99", FAKE_CLAUDE_EXIT: "9" }) });
+  assert.equal(code, 9);
+  assert.equal(t.text(), `Twinjet can't write to ${home}; running Claude without handoffs.\n`);
+  assert.deepEqual(calls().map((x) => x.argv), [[]]);
+});

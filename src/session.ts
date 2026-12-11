@@ -90,8 +90,12 @@ export async function runTwinjet(
       return (await run("claude", argv, env)).code;
     }
 
+    try { ensureDirs(); } catch (e) {
+      logError("dirs", e);
+      say(`Twinjet can't write to ${paths().home}; running Claude without handoffs.`);
+      return (await run("claude", argv, env)).code;
+    }
     const { threshold, neverHandoff } = loadConfig();
-    ensureDirs();
     const cwd = process.cwd();
     // Resuming a session through twinjet picks up its pending switch-back.
     const ri = argv.findIndex((a) => a === "-r" || a === "--resume");
@@ -171,7 +175,9 @@ export async function runTwinjet(
         // Codex is done before Claude is back: write the switch-back now, run it later.
         const b = await back();
         if (!b) return codex.code;
-        fs.writeFileSync(pendingFile(state.sessionId), JSON.stringify({ sessionId: state.sessionId, cwd, backDir: b.dir, resetsAt: d.resetsAt }, null, 2) + "\n");
+        try {
+          fs.writeFileSync(pendingFile(state.sessionId), JSON.stringify({ sessionId: state.sessionId, cwd, backDir: b.dir, resetsAt: d.resetsAt }, null, 2) + "\n");
+        } catch (e) { logError("pending", e); }
         say(`Claude resets at ${when(d.resetsAt)}. To switch back then, run: ${resumeCommand(state.sessionId, b.dir)}`);
         return codex.code;
       }
