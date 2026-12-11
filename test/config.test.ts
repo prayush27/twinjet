@@ -1,0 +1,25 @@
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { loadConfig, setThreshold } from "../src/config.ts";
+import { paths } from "../src/paths.ts";
+
+beforeEach(() => {
+  process.env.TWINJET_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "tj-"));
+});
+
+test("default threshold is 95", () => assert.equal(loadConfig().threshold, 95));
+test("setThreshold persists", () => {
+  setThreshold(97);
+  assert.equal(loadConfig().threshold, 97);
+});
+test("setThreshold rejects out of range", () => {
+  assert.throws(() => setThreshold(89), RangeError);
+  assert.throws(() => setThreshold(100), RangeError);
+  assert.throws(() => setThreshold(95.5), RangeError);
+});
+test("paths follow env", () => {
+  assert.equal(paths().runs, path.join(process.env.TWINJET_HOME!, "runs"));
+});

@@ -1,0 +1,22 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+// Reads env on every call so tests can point it at a temp dir.
+export function paths() {
+  const home = process.env.TWINJET_HOME || path.join(os.homedir(), ".twinjet");
+  return {
+    home,
+    runs: path.join(home, "runs"),
+    handoffs: path.join(home, "handoffs"),
+    config: path.join(home, "config.json"),
+    errors: path.join(home, "errors.log"),
+    claudeHome: process.env.TWINJET_CLAUDE_HOME || path.join(os.homedir(), ".claude"),
+    codexHome: process.env.TWINJET_CODEX_HOME || path.join(os.homedir(), ".codex"),
+  };
+}
+
+export function ensureDirs(): void {
+  const p = paths();
+  for (const d of [p.home, p.runs, p.handoffs]) fs.mkdirSync(d, { recursive: true });
+}
