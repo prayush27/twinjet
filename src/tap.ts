@@ -13,7 +13,7 @@ export function readRun(sessionId: string): RunState | undefined {
   try { return JSON.parse(fs.readFileSync(runFile(sessionId), "utf8")); } catch {}
 }
 
-// The twinjet launch that started this Claude; a resumed session keeps its first one.
+// The twinjet launch now running this Claude session; a resume (-r/-c) takes it over.
 export function findRunByLaunch(launchId: string): RunState | undefined {
   let best: RunState | undefined;
   let names: string[] = [];
@@ -43,7 +43,7 @@ function record(stdin: string, env: NodeJS.ProcessEnv): RunState {
     fiveHour: win(d.rate_limits?.five_hour) ?? prev?.fiveHour,
     sevenDay: win(d.rate_limits?.seven_day) ?? prev?.sevenDay,
     updatedAt: Date.now(),
-    launchId: prev?.launchId || env.TWINJET_LAUNCH_ID || undefined,
+    launchId: env.TWINJET_LAUNCH_ID || prev?.launchId || undefined,
   };
   const file = runFile(d.session_id);
   const tmp = `${file}.tmp-${process.pid}`;

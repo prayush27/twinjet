@@ -90,6 +90,13 @@ export async function runTwinjet(
     });
   };
 
+  const build = async <T>(f: () => Promise<T>): Promise<T | undefined> => {
+    try { return await f(); } catch (e) {
+      logError("handoff", e);
+      say(`Twinjet could not build the handoff: ${e instanceof Error ? e.message : String(e)}. Nothing was switched.`);
+    }
+  };
+
   try {
     if (argv.some((a) => PASS_FLAGS.has(a)) || SUBCOMMANDS.has(argv[0])) return (await run("claude", argv, env)).code;
     if (flag(argv, ["--settings"])) {
@@ -103,9 +110,10 @@ export async function runTwinjet(
     const launchId = randomUUID();
     const user = userStatusLine(cwd);
     const cli = fileURLToPath(new URL(`./cli${path.extname(fileURLToPath(import.meta.url))}`, import.meta.url));
-    const settings = JSON.stringify({ statusLine: { type: "command", command: `"${process.execPath}" "${cli}" tap`, padding: user?.padding ?? 0 } });
+    const q = (p: string) => "'" + p.replace(/'/g, "'\\''") + "'";
+    const settings = JSON.stringify({ statusLine: { type: "command", command: `${q(process.execPath)} ${q(cli)} tap`, padding: user?.padding ?? 0 } });
     const claudeEnv = { ...env, TWINJET_LAUNCH_ID: launchId, ...(user ? { TWINJET_USER_STATUSLINE: user.command } : {}) };
-    const resuming = flag(argv, ["-r", "--resume", "-c", "--continue"]);
+    const resuming = flag(argv, ["-r", "--resume", "-c", "--continue", "--session-id"]);
     let claudeArgs = [...(resuming ? [] : ["--session-id", randomUUID()]), "--settings", settings, ...argv];
 
     for (;;) {
@@ -113,8 +121,8 @@ export async function runTwinjet(
       let pending: Promise<void> | undefined;
       const checkpoint = setInterval(() => {
         const r = findRunByLaunch(launchId);
-        if (pending || !r?.fiveHour || r.fiveHour.pct < threshold - 5) return;
-        pending = buildForward({ cwd, transcriptPath: r.transcriptPath || undefined, runTests: false, outDir: path.join(paths().handoffs, `${path.basename(cwd)}-checkpoint`) })
+        if (pending || Math.max(r?.fiveHour?.pct ?? 0, r?.sevenDay?.pct ?? 0) < threshold - 5) return;
+        pending = buildForward({ cwd, transcriptPath: r!.transcriptPath || undefined, runTests: false, outDir: path.join(paths().handoffs, `${path.basename(cwd)}-checkpoint`) })
           .then(() => {}, (e) => logError("checkpoint", e))
           .finally(() => { pending = undefined; });
       }, io.checkpointMs ?? 180000);
@@ -131,7 +139,8 @@ export async function runTwinjet(
       say("Saying yes shares this repo with OpenAI (Codex).");
       if (!(await askYesNo("Continue in Codex? [y/n]", input, output))) return claude.code;
 
-      const fwd = await buildForward({ cwd, transcriptPath: state.transcriptPath || undefined, runTests: true });
+      const fwd = await build(() => buildForward({ cwd, transcriptPath: state.transcriptPath || undefined, runTests: true }));
+      if (!fwd) return claude.code;
       const prev = lastCodexSession(cwd);
       const resetMs = d.resetsAt * 1000;
       let notified = false;
@@ -155,7 +164,8 @@ export async function runTwinjet(
         return codex.code;
       }
       if (!(await askYesNo("Claude's limit has reset. Switch back to Claude? [y/n]", input, output))) return codex.code;
-      const back = await buildBack({ cwd, forwardDir: fwd.dir, claudeSessionId: state.sessionId, runTests: true });
+      const back = await build(() => buildBack({ cwd, forwardDir: fwd.dir, claudeSessionId: state.sessionId, runTests: true }));
+      if (!back) return codex.code;
       claudeArgs = ["--resume", state.sessionId, "--settings", settings, back.prompt];
     }
   } finally {

@@ -67,11 +67,11 @@ test("no resets_at means no Invalid Date banner", async () => {
   assert.ok(!out.includes("Invalid"));
 });
 
-test("finds a run by the first launch id it saw", async () => {
+test("finds a run by the latest launch id it saw", async () => {
   await runTap(input("/a", 10, "s7"), { TWINJET_LAUNCH_ID: "L1" });
   await runTap(input("/a", 20, "s7"), { TWINJET_LAUNCH_ID: "L2" });
-  assert.equal(findRunByLaunch("L1")?.sessionId, "s7");
-  assert.equal(findRunByLaunch("L2"), undefined);
+  assert.equal(findRunByLaunch("L2")?.sessionId, "s7");
+  assert.equal(findRunByLaunch("L1"), undefined);
   assert.equal(findRunByLaunch("nope"), undefined);
 });
 

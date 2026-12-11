@@ -174,3 +174,24 @@ test("e2e: -r keeps no --session-id but still finds the run; user status line pa
   assert.match(fs.readFileSync(status, "utf8"), /^USERLINE/);
   assert.match(t.text(), /Continue in Codex\?/);
 });
+
+test("e2e: a handoff that cannot be built switches nothing and keeps Claude's code", async () => {
+  const handoffs = path.join(process.env.TWINJET_HOME!, "handoffs");
+  fs.mkdirSync(handoffs, { recursive: true });
+  fs.chmodSync(handoffs, 0o555); // pack folder cannot be created
+  const t = terminal(["y"]);
+  const code = await runTwinjet([], { ...t, env: env({ FAKE_PCT: "96", FAKE_CLAUDE_EXIT: "6" }) });
+  fs.chmodSync(handoffs, 0o755);
+  assert.equal(code, 6);
+  assert.deepEqual(calls().map((x) => x.cmd), ["claude"]);
+  assert.match(t.text(), /Twinjet could not build the handoff: .+\. Nothing was switched\.\n$/);
+});
+
+test("e2e: a user-passed --session-id is used as is, not duplicated", async () => {
+  const id = "11111111-2222-3333-4444-555555555555";
+  const t = terminal(["n"]);
+  await runTwinjet(["--session-id", id], { ...t, env: env({ FAKE_PCT: "96" }) });
+  const a = calls()[0].argv;
+  assert.equal(a.filter((x) => x === "--session-id").length, 1);
+  assert.match(t.text(), /Continue in Codex\?/);
+});
