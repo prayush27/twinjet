@@ -19,7 +19,7 @@ export type GitInfo =
   | { isRepo: false }
   | { isRepo: true; root: string; branch: string; status: string; stat: string; diff: string; untracked: string[]; sessionCommits: string[] };
 
-export function gitInfo(cwd: string, sinceIso?: string): GitInfo {
+export function gitInfo(cwd: string, sinceIso?: string, untilIso?: string): GitInfo {
   if (sh(["git", "rev-parse", "--is-inside-work-tree"], cwd).code !== 0) return { isRepo: false };
   // stdout only, and nothing on failure (e.g. `git diff HEAD` in a repo with no commits)
   const g = (...a: string[]) => { const r = sh(["git", ...a], cwd, 60000, { stderr: false }); return r.code === 0 ? r.out : ""; };
@@ -37,7 +37,7 @@ export function gitInfo(cwd: string, sinceIso?: string): GitInfo {
     stat: g("diff", ...fmt, base, "--stat").trimEnd(),
     diff,
     untracked: g("ls-files", "-z", "--others", "--exclude-standard").split("\0").filter(Boolean).slice(0, 200),
-    sessionCommits: sinceIso ? lines(g("log", `--since=${sinceIso}`, "--format=%h %s")) : [],
+    sessionCommits: sinceIso ? lines(g("log", `--since=${sinceIso}`, ...(untilIso ? [`--until=${untilIso}`] : []), "--format=%h %s")) : [],
   };
 }
 

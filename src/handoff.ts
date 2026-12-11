@@ -100,22 +100,35 @@ export function fit(render: (level: number) => string, levels: number): string {
 // ------------------------------------------------------------ sessions
 type Session = { user: [string, string][]; assistant: [string, string][]; events: ToolEvent[]; edited: string[]; todos: unknown[] | null; start?: string; id?: string };
 
-// The shell command inside a Codex call: `shell` args, an `exec` script's cmd:"...", or the raw input.
-function codexCommand(body: string): string {
+const lit = (x: string) => { try { return JSON.parse(`"${x}"`) as string; } catch { return x; } };
+// The shell commands inside a Codex call: `shell` args, every cmd:"..." of an `exec` script, or a
+// ["a","b"].map(...) list of them; else the raw input.
+// shortcut: only double-quoted JS strings are read; single-quoted or template commands fall back to the raw script.
+export function codexCommands(body: string): string[] {
   try {
     const a = JSON.parse(body);
     const c = a?.cmd ?? a?.command;
-    if (Array.isArray(c) && c.length) return String(c.length >= 3 && /sh$/.test(String(c[0])) ? c.at(-1) : c.join(" "));
-    if (typeof c === "string") return c;
+    if (Array.isArray(c) && c.length) return [String(c.length >= 3 && /sh$/.test(String(c[0])) ? c.at(-1) : c.join(" "))];
+    if (typeof c === "string") return [c];
   } catch {}
-  const m = body.match(/\bcmd"?\s*:\s*"((?:[^"\\]|\\.)*)"/);
-  if (m) { try { return JSON.parse(`"${m[1]}"`); } catch { return m[1]; } }
-  return body;
+  const cmds = [...body.matchAll(/\bcmd"?\s*:\s*"((?:[^"\\]|\\.)*)"/g)].map((m) => lit(m[1]));
+  const list = body.match(/\[((?:\s*"(?:[^"\\]|\\.)*"\s*,?)+)\]\s*\.map\(/);
+  if (list) cmds.push(...[...list[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => lit(m[1])));
+  return cmds.length ? cmds : [body];
 }
-// shortcut: exit codes are read from the output formats seen in Codex 0.175; an unknown format gives "no result".
-function codexOk(out: string): boolean | null {
-  const m = out.match(/exit_code\W{0,3}(-?\d+)|Process exited with code (-?\d+)|Exit code: (-?\d+)/);
-  return m ? Number(m[1] ?? m[2] ?? m[3]) === 0 : null;
+// Real exit codes in a Codex call's output, in order. Quotes inside a command's own output are
+// escaped, so an unescaped "exit_code" key is Codex's, not the command's stdout.
+// shortcut: these are the output formats seen in Codex 0.175; an unknown format gives no codes.
+function codexCodes(out: string): number[] {
+  const json = [...out.matchAll(/(?<!\\)"exit_code"\s*:\s*(-?\d+)/g)];
+  const plain = json.length ? json : [...out.matchAll(/^(?:Exit code:|Process exited with code) (-?\d+)/gm)];
+  return plain.map((m) => Number(m[1]));
+}
+// false if any code is non-zero or a promise was rejected, true only if codes were found and all are 0.
+export function codexOk(out: string): boolean | null {
+  const codes = codexCodes(out);
+  if (/(?<!\\)"status"\s*:\s*"rejected"/.test(out) || codes.some((c) => c !== 0)) return false;
+  return codes.length ? true : null;
 }
 
 function readSession(from: Engine, file: string | undefined, cwd: string): Session {
@@ -127,12 +140,23 @@ function readSession(from: Engine, file: string | undefined, cwd: string): Sessi
   const assistant = c.assistant.slice();
   // the turn's final answer, when it is not already the last message
   if (c.last?.trim() && assistant.at(-1)?.[1] !== c.last.trim()) assistant.push(["", c.last.trim()]);
-  const events: ToolEvent[] = c.calls.map((e) => {
+  const events = c.calls.flatMap((e): ToolEvent[] => {
     const files = [...e.input.matchAll(/\*\*\* (?:Update|Add|Delete) File: ([^\s\\"]+)/g)].map((m) => m[1]);
-    return { when: e.when, tool: e.tool, input: files.length ? { path: files.join(", ") } : { command: codexCommand(e.input) }, ok: files.length ? null : codexOk(e.output), result: e.output };
+    if (files.length) {
+      const ok = codexOk(e.output) ?? (/^Success/m.test(e.output) ? true : /error|failed to apply/i.test(e.output) ? false : null);
+      return [{ when: e.when, tool: e.tool, input: { path: files.join(", ") }, ok, result: e.output }];
+    }
+    // one event per command; each gets its own exit code when the counts line up
+    const cmds = codexCommands(e.input), codes = codexCodes(e.output);
+    return cmds.map((command, i) => ({ when: e.when, tool: e.tool, input: { command },
+      ok: cmds.length > 1 && codes.length === cmds.length ? codes[i] === 0 : codexOk(e.output), result: e.output }));
   });
   const start = [c.user[0]?.[0], c.assistant[0]?.[0], c.calls[0]?.when].filter(Boolean).sort()[0];
-  return { user: c.user, assistant, events, edited: c.patched.map((f) => rel(f, cwd)), todos: null, start, id: c.id };
+  // a patch that failed to apply edited nothing; latest edit last, like Claude's list
+  const edited: string[] = [];
+  for (const e of events) if (typeof e.input.path === "string" && e.ok !== false)
+    for (const f of e.input.path.split(", ").map((x) => rel(x, cwd))) { if (edited.includes(f)) edited.splice(edited.indexOf(f), 1); edited.push(f); }
+  return { user: c.user, assistant, events, edited, todos: null, start, id: c.id };
 }
 
 // One section's body out of a previous HANDOFF.md.
@@ -168,7 +192,12 @@ export async function buildHandoff(opts: {
   const taskEvents = taskStart ? t.events.filter((e) => !e.when || e.when >= taskStart) : t.events;
   const inside = t.edited.filter((f) => !path.isAbsolute(f));
   const outside = t.edited.filter((f) => path.isAbsolute(f));
-  const g = gitInfo(cwd, since !== undefined ? new Date(since).toISOString() : t.start);
+  // Commits count only inside this task's window: from its start to a minute after the session's last event.
+  const lastAt = [...t.user, ...t.assistant].map(([w]) => w).concat(t.events.map((e) => e.when)).filter(Boolean).sort().at(-1);
+  const until = lastAt && !Number.isNaN(Date.parse(lastAt)) ? new Date(Date.parse(lastAt) + 60000).toISOString() : undefined;
+  const g = gitInfo(cwd, since !== undefined ? new Date(since).toISOString() : taskStart ?? t.start, until);
+  // Authorship is claimed only when the session itself ran `git commit`.
+  const committed = t.events.some((e) => isCmd(e) && /\bgit\b[^\n;&|]*\bcommit\b/.test(String(e.input.command)));
   const tests = await runTests(cwd, opts.runTests);
   const ran = !!tests.cmd && !tests.skipped;
   const markers = findMarkers(cwd, g);
@@ -258,7 +287,8 @@ export async function buildHandoff(opts: {
     const D: string[] = [];
     if (opts.previousDir && !sessionPath) D.push(`- No ${F} session was found for this project after the handoff. ${F} may not have run.`);
     if (g.isRepo) {
-      for (const c of g.sessionCommits.slice(0, n(15))) D.push(`- **[observed]** committed: ${c}`);
+      for (const c of g.sessionCommits.slice(0, n(15)))
+        D.push(committed ? `- **[observed]** committed by ${F}: ${c}` : `- **[observed]** commit landed while ${F} was working (author not confirmed): ${c}`);
       if (g.sessionCommits.length > n(15)) D.push(`- **[observed]** and ${g.sessionCommits.length - n(15)} more commits (see \`details/05-git.md\`)`);
     }
     if (inside.length) D.push(`- **[observed]** ${F} edited ${inside.length} file(s) in this project, most recent first: ` +
@@ -289,14 +319,16 @@ export async function buildHandoff(opts: {
     L.push(...(Fl.length ? Fl : ["- Nothing failing that Twinjet could see."]));
 
     L.push("\n## 5. Next\n");
+    const nextAt = L.length;
+    const gap = () => (L.length > nextAt ? "\n" : ""); // no double blank line right under the heading
     for (const [f, x] of markers.slice(0, n(15))) L.push(`- [ ] **[observed]** unfinished note in new code, \`${f}\`: \`${clip(x, 160)}\``);
     for (const x of [...todo("in_progress"), ...todo("pending")].slice(0, n(20))) L.push(`- [ ] ${TAG} ${clip(x, 200)}`);
     const last = t.assistant[t.assistant.length - 1];
-    if (last) L.push(`\n${TAG} ${F}'s last message${last[0] ? ` (${ts(last[0])})` : ""}, word for word:\n` + quote(clip(last[1], level >= 3 ? 300 : 1500)));
+    if (last) L.push(`${gap()}${TAG} ${F}'s last message${last[0] ? ` (${ts(last[0])})` : ""}, word for word:\n` + quote(clip(last[1], level >= 3 ? 300 : 1500)));
     else if (!markers.length && !todos.length && !opts.previousDir) L.push("- Nothing recorded. Ask the user what to do next.");
     // shortcut: a long previous "Next" is not shrunk, fit()'s hard cut keeps the cap; shrink it if real packs get cut.
     const nxt = opts.previousDir && fromPrevious(section(previous, "5. Next"), opts.previousDir);
-    if (nxt) L.push(`\nWhat was next before the handoff to ${F} (check whether ${F} already did it):\n\n` + nxt);
+    if (nxt) L.push(`${gap()}What was next before the handoff to ${F} (check whether ${F} already did it):\n\n` + nxt);
     L.push(`\n_${F}'s last 8 messages: \`details/02-${from}-latest.md\`_\n`);
 
     L.push("## 6. How to run things\n");

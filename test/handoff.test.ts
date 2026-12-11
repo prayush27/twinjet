@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { sh } from "../src/evidence.ts";
 import { usedSkills } from "../src/skills.ts";
-import { buildHandoff, fit } from "../src/handoff.ts";
+import { buildHandoff, fit, codexOk, codexCommands } from "../src/handoff.ts";
 import { parseClaudeTranscript, type ToolEvent } from "../src/claudeTranscript.ts";
 import { parseCodexRollout } from "../src/codexRollout.ts";
 import { BACK, TAKEOVER, isTwinjetPrompt } from "../src/util.ts";
@@ -345,6 +345,71 @@ test("claude -> codex, second cycle: Twinjet's own back prompt is not the goal o
   assert.match(section(md, "1. The goal"), /Add a greet function/);
   assert.doesNotMatch(md, /usage limit has reset/);
   assert.doesNotMatch(fs.readFileSync(path.join(dir, "details", "01-your-messages.md"), "utf8"), /usage limit has reset/);
+});
+
+test("codexOk: every exit code counts, rejected fails, nothing found is unknown", () => {
+  const res = (code: number, out = "") => ({ status: "fulfilled", value: { chunk_id: "x", exit_code: code, output: out } });
+  assert.equal(codexOk(JSON.stringify([res(0), res(1)])), false);
+  assert.equal(codexOk(JSON.stringify([res(0), res(0)])), true);
+  // the command's own stdout says exit_code: 0 before the real non-zero code
+  assert.equal(codexOk(`Output:\n{"chunk_id":"a","output":"exit_code: 0\\n\\"exit_code\\":0\\n","exit_code":2}`), false);
+  assert.equal(codexOk(JSON.stringify([res(0), { status: "rejected", reason: "boom" }])), false);
+  assert.equal(codexOk("Exit code: 0\nWall time: 1s"), true);
+  assert.equal(codexOk("Process exited with code 3"), false);
+  assert.equal(codexOk("a.ts"), null);
+});
+
+test("codexCommands: shell args, every cmd in an exec script, a mapped array of commands", () => {
+  assert.deepEqual(codexCommands('{"command":["bash","-lc","npm test"]}'), ["npm test"]);
+  assert.deepEqual(codexCommands('{"cmd":"ls -la"}'), ["ls -la"]);
+  assert.deepEqual(codexCommands('text(await tools.exec_command({cmd:"git status"}));\ntext(await tools.exec_command({cmd:"npm test --silent"}))'), ["git status", "npm test --silent"]);
+  assert.deepEqual(codexCommands('await Promise.allSettled(["git status","npm test"].map(async cmd=>text(await tools.exec_command({cmd}))))'), ["git status", "npm test"]);
+});
+
+const execCall = (when: string, id: string, input: string, output: unknown) =>
+  JSON.stringify({ timestamp: when, type: "response_item", payload: { type: "custom_tool_call", name: "exec", input, call_id: id } }) + "\n" +
+  JSON.stringify({ timestamp: when, type: "response_item", payload: { type: "custom_tool_call_output", call_id: id, output } }) + "\n";
+
+test("codex -> claude: each command of a multi-command exec is judged, test runs land in Verified with their own result", async () => {
+  const { cwd } = project();
+  const out = JSON.stringify([{ status: "fulfilled", value: { exit_code: 0, output: "## main" } }, { status: "fulfilled", value: { exit_code: 1, output: "1 failing" } }]);
+  const sessionPath = rollout(cwd, (t) => t + execCall("2026-01-01T11:00:15.000Z", "c9",
+    'await Promise.allSettled(["git status","npm test"].map(async cmd=>text(await tools.exec_command({cmd}))))', out));
+  fs.writeFileSync(path.join(cwd, "src", "a.ts"), "export const a = 2;\n"); // no TODO, so section 5 opens with the last message
+  const { dir } = await buildHandoff({ from: "codex", to: "claude", cwd, sessionPath, runTests: false, now: NOW });
+  const md = fs.readFileSync(path.join(dir, "HANDOFF.md"), "utf8");
+  const verified = section(md, "3. Verified");
+  assert.match(verified, /Codex ran `npm test` at [^\n]* -> FAILED/);
+  assert.doesNotMatch(verified, /git status/);
+  assert.match(fs.readFileSync(path.join(dir, "details", "03-timeline.md"), "utf8"), /\| apply_patch \| `src\/a\.ts` \| ok \|/); // apply_patch "Success"
+  assert.match(md, /## 5\. Next\n\n\*\*\[codex said\]\*\* Codex's last message/); // no double blank line
+});
+
+test("codex -> claude: a patch that failed to apply is not listed as an edit", async () => {
+  const { cwd } = project();
+  const sessionPath = rollout(cwd, (t) => t.replace('"output": "Success"', '"output": "Script error: apply_patch verification failed: Failed to find expected lines"'));
+  const { dir } = await buildHandoff({ from: "codex", to: "claude", cwd, sessionPath, runTests: false, now: NOW });
+  const md = fs.readFileSync(path.join(dir, "HANDOFF.md"), "utf8");
+  assert.doesNotMatch(section(md, "2. Done"), /Codex edited/);
+  assert.match(section(md, "4. Failed"), /apply_patch `src\/a\.ts` failed/);
+});
+
+test("commits: only inside the task window, and authorship only with a git commit event", async () => {
+  const { cwd, transcript } = project();
+  const commit = (iso: string, msg: string) => {
+    process.env.GIT_COMMITTER_DATE = process.env.GIT_AUTHOR_DATE = iso;
+    try { fs.writeFileSync(path.join(cwd, msg + ".txt"), msg); git(cwd, "add", msg + ".txt"); git(cwd, "commit", "-qm", msg); }
+    finally { delete process.env.GIT_COMMITTER_DATE; delete process.env.GIT_AUTHOR_DATE; }
+  };
+  commit("2026-01-01T09:00:00Z", "early");
+  commit("2026-01-01T10:06:30Z", "inside");
+  const done = async (now: Date) => section(fs.readFileSync(path.join((await claudeToCodex({ cwd, sessionPath: transcript, runTests: false, now })).dir, "HANDOFF.md"), "utf8"), "2. Done");
+  let d = await done(NOW);
+  assert.match(d, /\*\*\[observed\]\*\* commit landed while Claude Code was working \(author not confirmed\): \w+ inside/);
+  assert.doesNotMatch(d, /early|\binit\b/);
+  fs.appendFileSync(transcript, JSON.stringify({ type: "assistant", timestamp: "2026-01-01T10:06:20.000Z", message: { content: [{ type: "tool_use", id: "g1", name: "Bash", input: { command: "git add . && git commit -m inside" } }] } }) + "\n");
+  d = await done(new Date(2026, 0, 2, 10, 0, 0));
+  assert.match(d, /\*\*\[observed\]\*\* committed by Claude Code: \w+ inside/);
 });
 
 const section = (md: string, title: string) => md.split(`## ${title}`)[1]?.split("\n## ")[0] ?? "";
