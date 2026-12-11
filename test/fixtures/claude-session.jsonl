@@ -1,0 +1,13 @@
+{"type": "mode", "mode": "normal"}
+{"type": "user", "timestamp": "2026-01-01T10:00:00.000Z", "message": {"role": "user", "content": "what is a monad?"}, "origin": {"kind": "human"}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:05.000Z", "message": {"role": "assistant", "model": "m", "content": [{"type": "text", "text": "A monad is a design pattern."}]}}
+{"type": "user", "timestamp": "2026-01-01T10:05:00.000Z", "message": {"role": "user", "content": "<system-reminder>ignore me</system-reminder>Add a greet function to the demo project"}, "origin": {"kind": "human"}}
+{"type": "user", "timestamp": "2026-01-01T10:05:01.000Z", "message": {"role": "user", "content": "meta noise"}, "isMeta": true, "origin": {"kind": "human"}}
+this is {not json
+{"type": "assistant", "timestamp": "2026-01-01T10:05:10.000Z", "message": {"role": "assistant", "model": "m", "content": [{"type": "text", "text": "On it."}, {"type": "tool_use", "id": "t1", "name": "Skill", "input": {"skill": "superpowers:tdd"}}, {"type": "tool_use", "id": "t2", "name": "TodoWrite", "input": {"todos": [{"content": "write greet", "status": "pending"}]}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:05:11.000Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok", "is_error": false}, {"type": "tool_result", "tool_use_id": "t2", "content": "ok", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:06:00.000Z", "message": {"role": "assistant", "model": "m", "content": [{"type": "tool_use", "id": "t3", "name": "Edit", "input": {"file_path": "/work/demo/src/a.ts"}}, {"type": "tool_use", "id": "t4", "name": "Write", "input": {"file_path": "/elsewhere/b.ts"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:06:01.000Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t3", "content": "done", "is_error": false}, {"type": "tool_result", "tool_use_id": "t4", "content": "done", "is_error": false}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:07:00.000Z", "message": {"role": "assistant", "model": "m", "content": [{"type": "tool_use", "id": "t6", "name": "Bash", "input": {"command": "cd /work/demo && npm test"}}]}}
+{"type": "user", "timestamp": "2026-01-01T10:07:30.000Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t6", "content": "1 failing", "is_error": true}]}}
+{"type": "assistant", "timestamp": "2026-01-01T10:08:00.000Z", "message": {"role": "assistant", "model": "m", "content": [{"type": "text", "text": "sidechain text"}]}, "isSidechain": true}

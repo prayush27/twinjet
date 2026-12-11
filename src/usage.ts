@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { paths } from "./paths.ts";
 
-function rolloutFiles(dir: string): { f: string; m: number }[] {
+export function rolloutFiles(dir: string): { f: string; m: number }[] {
   const out: { f: string; m: number }[] = [];
   const walk = (d: string) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
