@@ -25,17 +25,19 @@ export function findCodexSession(cwd: string, sinceMs: number): string | undefin
     if (m < sinceMs) continue;
     try {
       const fd = fs.openSync(f, "r");
-      let first = "";
+      const chunks: Buffer[] = [];
+      let nl = -1, got = 0;
       try {
-        const buf = Buffer.alloc(65536);
-        for (let pos = 0; pos < 4 * 1024 * 1024 && !first.includes("\n"); ) { // cap 4 MB
-          const n = fs.readSync(fd, buf, 0, buf.length, pos);
+        while (got < 4 * 1024 * 1024 && nl < 0) { // cap 4 MB
+          const buf = Buffer.alloc(65536);
+          const n = fs.readSync(fd, buf, 0, buf.length, got);
           if (!n) break;
-          first += buf.toString("utf8", 0, n);
-          pos += n;
+          nl = buf.subarray(0, n).indexOf(0x0a);
+          chunks.push(buf.subarray(0, nl < 0 ? n : nl));
+          got += n;
         }
       } finally { fs.closeSync(fd); }
-      first = first.split("\n", 1)[0];
+      const first = Buffer.concat(chunks).toString("utf8");
       const meta = JSON.parse(first)?.payload;
       if (typeof meta?.cwd === "string" && real(meta.cwd) === want) return f;
     } catch {}
