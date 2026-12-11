@@ -16,6 +16,21 @@ if (process.argv[2] === "tap") {
     } catch {}
   }
   process.exitCode = 0; // the tap must never fail Claude's status line
+} else if (process.argv[2] === "status") {
+  const { status } = await import("./status.ts");
+  process.stdout.write(status());
+} else if (process.argv[2] === "handoff") {
+  const { handoff } = await import("./status.ts");
+  process.exitCode = await handoff(process.argv[3]);
+} else if (process.argv[2] === "config") {
+  const { configCmd } = await import("./status.ts");
+  process.exitCode = configCmd(process.argv.slice(3));
+} else if (process.argv[2] === "doctor") {
+  const { doctor } = await import("./status.ts");
+  process.exitCode = doctor();
+} else if (process.argv.length === 3 && ["help", "--help", "-h"].includes(process.argv[2])) {
+  const { HELP } = await import("./status.ts");
+  process.stdout.write(HELP);
 } else {
   // Anything that isn't a Twinjet command is a Claude launch.
   const { runTwinjet } = await import("./session.ts");
