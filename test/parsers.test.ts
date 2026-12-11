@@ -112,3 +112,13 @@ test("rel: ..foo is inside, ../x is outside", () => {
   assert.equal(rel("/work/other/x", CWD), "/work/other/x");
   assert.equal(rel("/work/demo", CWD), "");
 });
+
+test("findCodexSession finds a rollout whose session_meta line exceeds 100 KB", () => {
+  const p = installRollout(CWD);
+  const lines = fs.readFileSync(p, "utf8").split("\n");
+  const meta = JSON.parse(lines[0]);
+  meta.payload.base_instructions = "x".repeat(150_000);
+  lines[0] = JSON.stringify(meta);
+  fs.writeFileSync(p, lines.join("\n"));
+  assert.equal(findCodexSession(CWD, 0), p);
+});
