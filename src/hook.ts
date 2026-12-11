@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { loadConfig } from "./config.ts";
 import { codexLimits, findCodexRolloutById } from "./codexRollout.ts";
 import type { Engine } from "./engines.ts";
-import { dueQuestion, updateLaunch, type LaunchState } from "./state.ts";
+import { dueQuestion, updateLaunch, withClaudeUsage, type LaunchState } from "./state.ts";
 import { logError } from "./util.ts";
 
 // Codex's -c notify replaces the user's own notify: call theirs too, never waiting on it.
@@ -25,7 +25,7 @@ function parse(payload: string): any {
 }
 
 export async function runHook(engine: Engine, payload: string, env: NodeJS.ProcessEnv): Promise<void> {
-  if (engine === "codex") {
+  if (engine === "codex" && payload) {
     try { chainUserNotify(payload, env); } catch (e) { logError("hook", e); }
   }
   const id = env.TWINJET_LAUNCH_ID;
@@ -53,7 +53,9 @@ export async function runHook(engine: Engine, payload: string, env: NodeJS.Proce
     }
     const { threshold } = loadConfig();
     updateLaunch(id, (s) => {
-      const n = { ...turn(s), engine, cwd: s.cwd || env.TWINJET_CWD || "", turns: s.turns + 1 };
+      // another engine's windows say nothing about this one: start this engine's windows fresh
+      const base = s.engine === engine ? s : withClaudeUsage({ ...s, engine, fiveHour: undefined, sevenDay: undefined });
+      const n = { ...turn(base), cwd: s.cwd || env.TWINJET_CWD || "", turns: s.turns + 1 };
       const ask = dueQuestion(n, threshold, Date.now());
       return ask ? { ...n, ask } : n;
     }, env);

@@ -3,7 +3,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { loadConfig } from "./config.ts";
 import { ensureDirs, paths } from "./paths.ts";
-import { updateLaunch } from "./state.ts";
+import { writeClaudeUsage } from "./state.ts";
 import { logError, readRuns, safeName } from "./util.ts";
 
 export type Window = { pct: number; resetsAt: number };
@@ -64,8 +64,11 @@ export async function runTap(stdin: string, env: NodeJS.ProcessEnv): Promise<str
   let user = "";
   try {
     const run = record(stdin, env);
-    if (env.TWINJET_LAUNCH_ID)
-      updateLaunch(env.TWINJET_LAUNCH_ID, (s) => ({ ...s, fiveHour: run.fiveHour ?? s.fiveHour, sevenDay: run.sevenDay ?? s.sevenDay }), env);
+    try {
+      if (env.TWINJET_LAUNCH_ID) writeClaudeUsage(env.TWINJET_LAUNCH_ID, { fiveHour: run.fiveHour, sevenDay: run.sevenDay });
+    } catch (e) {
+      logError("tap", e); // the banner still shows
+    }
     const d = decideAfterClaude(run, loadConfig().threshold, Date.now());
     if (d.kind === "offer-codex")
       banner = `Twinjet: Claude at ${Math.round(d.pct)}% of its ${d.window} limit. Twinjet will offer Codex after this reply.`;

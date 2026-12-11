@@ -23,20 +23,40 @@ export type LaunchState = {
 };
 
 const launchFile = (id: string) => path.join(paths().runs, `launch-${safeName(id)}.json`);
+const usageFile = (id: string) => path.join(paths().runs, `launch-${safeName(id)}.usage.json`);
+type Usage = { fiveHour?: Window; sevenDay?: Window; updatedAt: number };
 
-export function readLaunch(id: string): LaunchState | undefined {
-  try { return JSON.parse(fs.readFileSync(launchFile(id), "utf8")); } catch {}
+const readJson = (f: string): any => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch {} };
+function writeAtomic(file: string, data: unknown): void {
+  ensureDirs();
+  const tmp = `${file}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n");
+  fs.renameSync(tmp, file); // readers never see a partial file
 }
 
-// Hooks for one launch run one after another, so last writer wins; tmp+rename keeps readers off partial files.
+// Claude usage comes only from the status line tap, which writes its own file so it never races the hook.
+export function writeClaudeUsage(id: string, u: { fiveHour?: Window; sevenDay?: Window }): void {
+  const prev: Usage | undefined = readJson(usageFile(id));
+  writeAtomic(usageFile(id), { fiveHour: u.fiveHour ?? prev?.fiveHour, sevenDay: u.sevenDay ?? prev?.sevenDay, updatedAt: Date.now() });
+}
+
+// The tap's Claude usage overrides the stored windows, but only while the launch is on Claude.
+export function withClaudeUsage(s: LaunchState): LaunchState {
+  if (s.engine !== "claude") return s;
+  const u: Usage | undefined = readJson(usageFile(s.launchId));
+  return u ? { ...s, fiveHour: u.fiveHour ?? s.fiveHour, sevenDay: u.sevenDay ?? s.sevenDay } : s;
+}
+
+export function readLaunch(id: string): LaunchState | undefined {
+  const s: LaunchState | undefined = readJson(launchFile(id));
+  return s && withClaudeUsage(s);
+}
+
+// Only the hook writes launch-<id>.json, and hooks for one launch run one after another, so last writer wins.
 export function updateLaunch(id: string, f: (s: LaunchState) => LaunchState, env: NodeJS.ProcessEnv = process.env): LaunchState {
-  ensureDirs();
-  const prev = readLaunch(id) ?? { launchId: id, engine: env.TWINJET_ENGINE === "codex" ? "codex" : "claude", cwd: env.TWINJET_CWD || "", turns: 0, asked: [], updatedAt: 0 };
+  const prev = readLaunch(id) ?? withClaudeUsage({ launchId: id, engine: env.TWINJET_ENGINE === "codex" ? "codex" : "claude", cwd: env.TWINJET_CWD || "", turns: 0, asked: [], updatedAt: 0 });
   const next = { ...f(prev), updatedAt: Date.now() };
-  const file = launchFile(id);
-  const tmp = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n");
-  fs.renameSync(tmp, file);
+  writeAtomic(launchFile(id), next);
   return next;
 }
 

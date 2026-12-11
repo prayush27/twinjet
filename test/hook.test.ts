@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { dueQuestion, readLaunch, type LaunchState } from "../src/state.ts";
+import { dueQuestion, readLaunch, updateLaunch, type LaunchState } from "../src/state.ts";
+import { codexLimits, findCodexRolloutById } from "../src/codexRollout.ts";
 import { runHook } from "../src/hook.ts";
 import { runTap } from "../src/tap.ts";
 
@@ -70,11 +71,11 @@ test("claude hook: tap usage at 96 plus Stop sets a switch ask and stores the re
 });
 
 const THREAD = "0199aaaa-bbbb-4ccc-8ddd-eeeeffff0000";
-const codexRollout = (rl: object) => {
+const codexRollout = (rl: object | null, pad = "") => {
   const dir = path.join(process.env.TWINJET_CODEX_HOME!, "sessions", "2026", "12", "11");
   fs.mkdirSync(dir, { recursive: true });
   const tc = (r: object | null) => JSON.stringify({ type: "event_msg", payload: { type: "token_count", rate_limits: r } });
-  fs.writeFileSync(path.join(dir, `rollout-2026-12-11T10-00-00-${THREAD}.jsonl`), [tc({ primary: { used_percent: 5, window_minutes: 300, resets_at: 1 } }), tc(rl), tc(null)].join("\n") + "\n");
+  fs.writeFileSync(path.join(dir, `rollout-2026-12-11T10-00-00-${THREAD}.jsonl`), [tc({ primary: { used_percent: 5, window_minutes: 300, resets_at: 1 } }), pad, tc(rl), tc(null)].join("\n") + "\n");
 };
 const notify = (msg = "ok") => JSON.stringify({ type: "agent-turn-complete", "thread-id": THREAD, "turn-id": "t1", cwd: "/proj", "input-messages": ["hi"], "last-assistant-message": msg });
 
@@ -114,4 +115,28 @@ test("bad JSON never throws and logs without the payload", async () => {
 test("no launch id does nothing", async () => {
   await runHook("claude", JSON.stringify({ session_id: "s1", last_assistant_message: "x" }), {});
   assert.ok(!fs.existsSync(path.join(process.env.TWINJET_HOME!, "runs")));
+});
+
+test("codex limits: found past a >1 MB rollout via the tail; non-UUID ids are refused", () => {
+  const pad = Array.from({ length: 12000 }, (_, i) => JSON.stringify({ type: "response_item", payload: { type: "message", text: "x".repeat(100) + i } })).join("\n");
+  codexRollout({ primary: { used_percent: 88, window_minutes: 10080, resets_at: 5 }, secondary: { used_percent: 1, window_minutes: 60, resets_at: 6 } }, pad);
+  const f = findCodexRolloutById(THREAD)!;
+  assert.ok(fs.statSync(f).size > 1024 * 1024);
+  assert.deepEqual(codexLimits(f), { sevenDay: { pct: 88, resetsAt: 5 } });
+  assert.equal(findCodexRolloutById("../../etc"), undefined);
+  assert.equal(findCodexRolloutById("0199aaaa-bbbb-4ccc-8ddd-eeeeffff9999"), undefined);
+});
+
+test("codex hook after claude: claude's windows do not carry over", async () => {
+  await runTap(JSON.stringify({ session_id: "s1", cwd: "/proj", rate_limits: { five_hour: { used_percentage: 96, resets_at: soon() } } }), env("claude"));
+  updateLaunch("L1", (s) => s, env("claude"));
+  assert.equal(readLaunch("L1")!.fiveHour?.pct, 96);
+  const dir = path.join(process.env.TWINJET_CODEX_HOME!, "sessions", "2026", "12", "11");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `rollout-x-${THREAD}.jsonl`), JSON.stringify({ type: "event_msg", payload: { type: "token_count", rate_limits: null } }) + "\n");
+  await runHook("codex", notify(), env("codex"));
+  const s = readLaunch("L1")!;
+  assert.equal(s.engine, "codex");
+  assert.equal(s.ask, undefined);
+  assert.equal(s.fiveHour, undefined);
 });

@@ -82,23 +82,55 @@ export function parseCodexRollout(file: string | undefined): CodexSession {
   return s;
 }
 
-// The rollout for one thread: its filename ends with -<threadId>.jsonl.
+// The rollout for one thread: its filename ends with -<threadId>.jsonl. Hooks are on the hot path,
+// so today's and yesterday's date dirs are tried first, and nothing is stat'ed or sorted.
 export function findCodexRolloutById(threadId: string): string | undefined {
-  return rolloutFiles(path.join(paths().codexHome, "sessions")).find(({ f }) => f.endsWith(`-${threadId}.jsonl`))?.f;
+  if (!/^[0-9a-f-]{36}$/i.test(threadId)) return undefined;
+  const root = path.join(paths().codexHome, "sessions");
+  const suffix = `-${threadId}.jsonl`;
+  const find = (d: string): string | undefined => {
+    let entries: fs.Dirent[];
+    try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) { const hit = find(p); if (hit) return hit; }
+      else if (e.name.startsWith("rollout-") && e.name.endsWith(suffix)) return p;
+    }
+  };
+  const day = (ms: number) => { const d = new Date(ms); return path.join(root, String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")); };
+  return find(day(Date.now())) ?? find(day(Date.now() - 86400000)) ?? find(root);
 }
 
-// Last token_count with non-null rate_limits; window_minutes 300 is 5-hour, 10080 is weekly.
+const TAIL = 256 * 1024;
+const WHOLE_MAX = 8 * 1024 * 1024;
+
+// Last token_count with non-null rate_limits, looking only at the file's tail first.
+// window_minutes 300 is 5-hour, 10080 is weekly; any other window is ignored.
 export function codexLimits(file: string | undefined): { fiveHour?: Window; sevenDay?: Window } {
-  let text = "";
-  try { if (file) text = fs.readFileSync(file, "utf8"); } catch {}
+  const lastLimits = (text: string): any => {
+    const lines = text.split("\n");
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (!lines[i].includes("token_count")) continue;
+      try {
+        const p = JSON.parse(lines[i]).payload;
+        if (p?.type === "token_count" && p.rate_limits) return p.rate_limits;
+      } catch {} // the tail's first line is usually cut: skip it
+    }
+  };
   let rl: any;
-  for (const line of text.split("\n")) {
-    if (!line.includes("token_count")) continue;
-    try {
-      const p = JSON.parse(line).payload;
-      if (p?.type === "token_count" && p.rate_limits) rl = p.rate_limits;
-    } catch {}
-  }
+  try {
+    if (file) {
+      const fd = fs.openSync(file, "r");
+      try {
+        const size = fs.fstatSync(fd).size;
+        const n = Math.min(size, TAIL);
+        const buf = Buffer.alloc(n);
+        fs.readSync(fd, buf, 0, n, size - n);
+        rl = lastLimits(buf.toString("utf8"));
+        if (!rl && size > n && size < WHOLE_MAX) rl = lastLimits(fs.readFileSync(fd, "utf8"));
+      } finally { fs.closeSync(fd); }
+    }
+  } catch {}
   const out: { fiveHour?: Window; sevenDay?: Window } = {};
   for (const w of [rl?.primary, rl?.secondary]) {
     if (typeof w?.used_percent !== "number" || !Number.isFinite(w.resets_at)) continue;
