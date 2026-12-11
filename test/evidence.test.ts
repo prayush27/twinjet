@@ -106,3 +106,33 @@ test("readRules and projectFacts redact", () => {
   writeFileSync(join(d, ".claude/CLAUDE.md"), "hi");
   assert.equal(readRules(d, d).length, 2);
 });
+
+test("repo with no commits: no git errors leak", () => {
+  const d = tmp();
+  git(d, "init", "-q");
+  writeFileSync(join(d, "n.txt"), "x\n");
+  const g = gitInfo(d, "2000-01-01T00:00:00Z");
+  assert.ok(g.isRepo);
+  if (!g.isRepo) return;
+  assert.equal(g.diff, "");
+  assert.deepEqual(g.sessionCommits, []);
+  assert.deepEqual(g.untracked, ["n.txt"]);
+  assert.doesNotMatch(JSON.stringify(g), /fatal/);
+});
+
+test("findMarkers survives user diff config", () => {
+  const d = repo();
+  writeFileSync(join(d, "a.txt"), "one\nTODO x\n");
+  Object.assign(process.env, { GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "diff.mnemonicPrefix", GIT_CONFIG_VALUE_0: "true", GIT_CONFIG_KEY_1: "color.ui", GIT_CONFIG_VALUE_1: "always" });
+  try {
+    assert.deepEqual(findMarkers(d, gitInfo(d)), [["a.txt", "TODO x"]]);
+  } finally {
+    for (const k of ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1"]) delete process.env[k];
+  }
+});
+
+test("readRules tolerates a directory named AGENTS.md", () => {
+  const d = tmp();
+  mkdirSync(join(d, "AGENTS.md"));
+  assert.deepEqual(readRules(d), []);
+});

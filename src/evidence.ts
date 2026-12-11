@@ -7,12 +7,12 @@ const MAX_DIFF = 60_000;
 const MAX_TEST_OUT = 200_000;
 const MARKER = /\b(TODO|FIXME|XXX|HACK)\b/;
 
-export function sh(cmd: string | string[], cwd: string, timeoutMs = 30000): { code: number | null; out: string; timedOut: boolean } {
+export function sh(cmd: string | string[], cwd: string, timeoutMs = 30000, opts: { stderr?: boolean } = {}): { code: number | null; out: string; timedOut: boolean } {
   const [bin, ...args] = typeof cmd === "string" ? ["sh", "-c", cmd] : cmd;
   const r = spawnSync(bin, args, { cwd, timeout: timeoutMs, killSignal: "SIGKILL", encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   const timedOut = (r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
   if (r.error && !timedOut) return { code: 127, out: String(r.error), timedOut: false };
-  return { code: r.status, out: (r.stdout ?? "") + (r.stderr ?? ""), timedOut };
+  return { code: r.status, out: (r.stdout ?? "") + (opts.stderr === false ? "" : r.stderr ?? ""), timedOut };
 }
 
 export type GitInfo =
@@ -21,8 +21,10 @@ export type GitInfo =
 
 export function gitInfo(cwd: string, sinceIso?: string): GitInfo {
   if (sh(["git", "rev-parse", "--is-inside-work-tree"], cwd).code !== 0) return { isRepo: false };
-  const g = (...a: string[]) => sh(["git", ...a], cwd, 60000).out;
-  let diff = g("diff", "HEAD");
+  // stdout only, and nothing on failure (e.g. `git diff HEAD` in a repo with no commits)
+  const g = (...a: string[]) => { const r = sh(["git", ...a], cwd, 60000, { stderr: false }); return r.code === 0 ? r.out : ""; };
+  const fmt = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
+  let diff = g("diff", ...fmt, "HEAD");
   if (diff.length > MAX_DIFF) diff = diff.slice(0, MAX_DIFF) + "\n[diff truncated]";
   const lines = (s: string) => s.split("\n").filter(Boolean);
   return {
@@ -30,9 +32,9 @@ export function gitInfo(cwd: string, sinceIso?: string): GitInfo {
     root: g("rev-parse", "--show-toplevel").trim(),
     branch: g("branch", "--show-current").trim() || "(detached)",
     status: g("status", "--short", "--branch").trimEnd(),
-    stat: g("diff", "HEAD", "--stat").trimEnd(),
+    stat: g("diff", ...fmt, "HEAD", "--stat").trimEnd(),
     diff,
-    untracked: lines(g("ls-files", "--others", "--exclude-standard")).slice(0, 200),
+    untracked: g("ls-files", "-z", "--others", "--exclude-standard").split("\0").filter(Boolean).slice(0, 200),
     sessionCommits: sinceIso ? lines(g("log", `--since=${sinceIso}`, "--format=%h %s")) : [],
   };
 }
@@ -67,18 +69,23 @@ export async function runTests(cwd: string, enabled: boolean, timeoutMs = 180000
     let out = "";
     let timedOut = false;
     let done = false;
-    const add = (b: Buffer) => { out += b.toString(); if (out.length > MAX_TEST_OUT * 2) out = out.slice(-MAX_TEST_OUT); };
+    const add = (b: string) => { out += b; if (out.length > MAX_TEST_OUT * 2) out = out.slice(-MAX_TEST_OUT); };
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", add);
     child.stderr.on("data", add);
+    const killGroup = () => { try { process.kill(-child.pid!, "SIGKILL"); } catch {} };
+    process.once("exit", killGroup); // Twinjet exiting must not orphan the test run
     const finish = (code: number | null) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      process.removeListener("exit", killGroup);
       resolve({ cmd, code, out: out.slice(-MAX_TEST_OUT), secs: Math.round((Date.now() - start) / 100) / 10, timedOut });
     };
     const timer = setTimeout(() => {
       timedOut = true;
-      try { process.kill(-child.pid!, "SIGKILL"); } catch {}
+      killGroup();
       finish(null);
     }, timeoutMs);
     child.on("error", (e) => { out += String(e); finish(127); });
@@ -112,7 +119,7 @@ export function readRules(cwd: string, gitRoot?: string): [file: string, text: s
   for (const root of gitRoot && gitRoot !== cwd ? [cwd, gitRoot] : [cwd]) {
     for (const f of ["CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md"]) {
       const p = join(root, f);
-      if (existsSync(p)) rules.push([relative(cwd, p), redact(readFileSync(p, "utf8"))]);
+      try { if (existsSync(p)) rules.push([relative(cwd, p), redact(readFileSync(p, "utf8"))]); } catch {}
     }
   }
   return rules;
