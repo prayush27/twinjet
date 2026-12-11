@@ -16,6 +16,15 @@ if (process.argv[2] === "tap") {
     } catch {}
   }
   process.exitCode = 0; // the tap must never fail Claude's status line
+} else if (process.argv[2] === "hook" && (process.argv[3] === "claude" || process.argv[3] === "codex")) {
+  try {
+    let payload = "";
+    if (process.argv[3] === "claude") for await (const c of process.stdin) payload += c;
+    else payload = process.argv.length > 4 ? process.argv.at(-1)! : "";
+    const { runHook } = await import("./hook.ts");
+    await runHook(process.argv[3], payload, process.env);
+  } catch {}
+  process.exitCode = 0; // a hook must never fail Claude or Codex
 } else if (process.argv[2] === "status") {
   const { status } = await import("./status.ts");
   process.stdout.write(status());

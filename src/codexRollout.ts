@@ -3,6 +3,7 @@ import path from "node:path";
 import { paths } from "./paths.ts";
 import { real } from "./util.ts";
 import { rolloutFiles } from "./usage.ts";
+import type { Window } from "./tap.ts";
 
 export type CodexSession = {
   path?: string;
@@ -79,4 +80,30 @@ export function parseCodexRollout(file: string | undefined): CodexSession {
     }
   }
   return s;
+}
+
+// The rollout for one thread: its filename ends with -<threadId>.jsonl.
+export function findCodexRolloutById(threadId: string): string | undefined {
+  return rolloutFiles(path.join(paths().codexHome, "sessions")).find(({ f }) => f.endsWith(`-${threadId}.jsonl`))?.f;
+}
+
+// Last token_count with non-null rate_limits; window_minutes 300 is 5-hour, 10080 is weekly.
+export function codexLimits(file: string | undefined): { fiveHour?: Window; sevenDay?: Window } {
+  let text = "";
+  try { if (file) text = fs.readFileSync(file, "utf8"); } catch {}
+  let rl: any;
+  for (const line of text.split("\n")) {
+    if (!line.includes("token_count")) continue;
+    try {
+      const p = JSON.parse(line).payload;
+      if (p?.type === "token_count" && p.rate_limits) rl = p.rate_limits;
+    } catch {}
+  }
+  const out: { fiveHour?: Window; sevenDay?: Window } = {};
+  for (const w of [rl?.primary, rl?.secondary]) {
+    if (typeof w?.used_percent !== "number" || !Number.isFinite(w.resets_at)) continue;
+    const key = w.window_minutes === 300 ? "fiveHour" : w.window_minutes === 10080 ? "sevenDay" : undefined;
+    if (key) out[key] = { pct: w.used_percent, resetsAt: w.resets_at };
+  }
+  return out;
 }

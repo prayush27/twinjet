@@ -24,7 +24,7 @@ export function logError(where: string, e: unknown): void {
 export function readRuns(): RunState[] {
   const out: RunState[] = [];
   let names: string[] = [];
-  try { names = fs.readdirSync(paths().runs).filter((n) => n.endsWith(".json")); } catch {}
+  try { names = fs.readdirSync(paths().runs).filter((n) => n.endsWith(".json") && !n.startsWith("launch-")); } catch {} // launch-* is per-launch state, not a run
   for (const n of names) {
     try { out.push(JSON.parse(fs.readFileSync(path.join(paths().runs, n), "utf8"))); } catch {}
   }

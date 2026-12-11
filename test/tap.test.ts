@@ -48,12 +48,12 @@ test("passes user status line through unchanged", async () => {
   assert.equal(out, "hello");
 });
 
-const BANNER = /Twinjet: Claude at 95% of its 5-hour limit \(resets .+\)\. Exit Claude to continue in Codex\.$/;
+const BANNER = /Twinjet: Claude at 95% of its 5-hour limit\. Twinjet will offer Codex after this reply\.$/;
 
 test("adds banner at threshold", async () => {
   // banner and passthrough checked apart: spawnSync of the user line can fail under heavy load
   assert.match(await runTap(input("/a", 95), {}), new RegExp("^" + BANNER.source));
-  assert.ok(!(await runTap(input("/a", 94, "s2"), {})).includes("Exit Claude"));
+  assert.ok(!(await runTap(input("/a", 94, "s2"), {})).includes("Twinjet will offer"));
 });
 
 test("banner goes under the user's status line", async () => {
@@ -63,7 +63,7 @@ test("banner goes under the user's status line", async () => {
 });
 
 test("weekly limit shows the banner too", async () => {
-  assert.match(await runTap(input("/a", 10, "s3", 96), {}), /^Twinjet: Claude at 96% of its weekly limit \(resets .+\)\./);
+  assert.match(await runTap(input("/a", 10, "s3", 96), {}), /^Twinjet: Claude at 96% of its weekly limit\. Twinjet will offer Codex after this reply\.$/);
 });
 
 test("bad JSON still prints user status line", async () => {
