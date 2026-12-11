@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { runTap, readRun } from "../src/tap.ts";
+import { runTap, readRun, findRunByLaunch } from "../src/tap.ts";
 import { codexBudget } from "../src/usage.ts";
 
 const KEYS = ["TWINJET_HOME", "TWINJET_CODEX_HOME"];
@@ -65,6 +65,14 @@ test("bad JSON still prints user status line", async () => {
 test("no resets_at means no Invalid Date banner", async () => {
   const out = await runTap(JSON.stringify({ session_id: "s9", rate_limits: { five_hour: { used_percentage: 96 } } }), {});
   assert.ok(!out.includes("Invalid"));
+});
+
+test("finds a run by the first launch id it saw", async () => {
+  await runTap(input("/a", 10, "s7"), { TWINJET_LAUNCH_ID: "L1" });
+  await runTap(input("/a", 20, "s7"), { TWINJET_LAUNCH_ID: "L2" });
+  assert.equal(findRunByLaunch("L1")?.sessionId, "s7");
+  assert.equal(findRunByLaunch("L2"), undefined);
+  assert.equal(findRunByLaunch("nope"), undefined);
 });
 
 const rollout = (day: string, name: string, lines: object[], mtime: number) => {

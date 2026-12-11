@@ -17,5 +17,7 @@ if (process.argv[2] === "tap") {
   }
   process.exitCode = 0; // the tap must never fail Claude's status line
 } else {
-  console.log("Usage: twinjet [--help]\n\nHands a Claude Code session to Codex when Claude nears its usage limit.");
+  // Anything that isn't a Twinjet command is a Claude launch.
+  const { runTwinjet } = await import("./session.ts");
+  process.exitCode = await runTwinjet(process.argv.slice(2));
 }

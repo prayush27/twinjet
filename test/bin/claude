@@ -1,0 +1,24 @@
+#!/usr/bin/env node
+// Fake claude for tests: logs argv, feeds the status line once, then exits.
+import fs from "node:fs";
+import { randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
+const argv = process.argv.slice(2);
+const e = process.env;
+if (e.FAKE_LOG) fs.appendFileSync(e.FAKE_LOG, JSON.stringify({ cmd: "claude", argv }) + "\n");
+const val = (f) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : undefined; };
+const resumed = argv.includes("--resume");
+const pct = resumed ? e.FAKE_PCT_2 : e.FAKE_PCT;
+const settings = val("--settings");
+if (settings?.startsWith("{")) {
+  const cmd = JSON.parse(settings).statusLine.command;
+  const data = {
+    session_id: val("--session-id") || val("--resume") || randomUUID(),
+    cwd: process.cwd(),
+    transcript_path: e.FAKE_TRANSCRIPT || "",
+    ...(pct ? { rate_limits: { five_hour: { used_percentage: Number(pct), resets_at: Math.floor(Date.now() / 1000) + Number(e.FAKE_RESET_IN || 3600) } } } : {}),
+  };
+  const r = spawnSync("sh", ["-c", cmd], { input: JSON.stringify(data), encoding: "utf8" });
+  if (e.FAKE_STATUS_OUT) fs.appendFileSync(e.FAKE_STATUS_OUT, r.stdout + r.stderr);
+}
+setTimeout(() => process.exit(Number(e.FAKE_CLAUDE_EXIT || 0)), Number(e.FAKE_CLAUDE_SLEEP || 0));

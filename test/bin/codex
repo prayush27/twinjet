@@ -1,0 +1,6 @@
+#!/usr/bin/env node
+// Fake codex for tests: logs argv, sleeps, exits.
+import fs from "node:fs";
+const e = process.env;
+if (e.FAKE_LOG) fs.appendFileSync(e.FAKE_LOG, JSON.stringify({ cmd: "codex", argv: process.argv.slice(2) }) + "\n");
+setTimeout(() => process.exit(Number(e.FAKE_CODEX_EXIT || 0)), Number(e.FAKE_CODEX_SLEEP || 0));
