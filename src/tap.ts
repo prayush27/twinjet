@@ -3,11 +3,24 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { loadConfig } from "./config.ts";
 import { ensureDirs, paths } from "./paths.ts";
+import { logError, readRuns, safeName, when } from "./util.ts";
 
 export type Window = { pct: number; resetsAt: number };
 export type RunState = { sessionId: string; cwd: string; transcriptPath: string; fiveHour?: Window; sevenDay?: Window; updatedAt: number; launchId?: string };
 
-const runFile = (id: string) => path.join(paths().runs, `${id.replace(/[^\w.-]/g, "_")}.json`);
+export type Decision = { kind: "exit" } | { kind: "offer-codex"; pct: number; resetsAt: number; window: "5-hour" | "weekly" };
+
+export function decideAfterClaude(run: RunState | undefined, threshold: number, nowMs: number): Decision {
+  let best: Decision = { kind: "exit" };
+  for (const [window, w] of [["5-hour", run?.fiveHour], ["weekly", run?.sevenDay]] as const) {
+    if (!w || w.pct < threshold || w.resetsAt * 1000 <= nowMs) continue;
+    // both windows full: the later reset is the one that binds
+    if (best.kind === "exit" || w.resetsAt > best.resetsAt) best = { kind: "offer-codex", pct: w.pct, resetsAt: w.resetsAt, window };
+  }
+  return best;
+}
+
+const runFile = (id: string) => path.join(paths().runs, `${safeName(id)}.json`);
 
 export function readRun(sessionId: string): RunState | undefined {
   try { return JSON.parse(fs.readFileSync(runFile(sessionId), "utf8")); } catch {}
@@ -16,14 +29,7 @@ export function readRun(sessionId: string): RunState | undefined {
 // The twinjet launch now running this Claude session; a resume (-r/-c) takes it over.
 export function findRunByLaunch(launchId: string): RunState | undefined {
   let best: RunState | undefined;
-  let names: string[] = [];
-  try { names = fs.readdirSync(paths().runs).filter((n) => n.endsWith(".json")); } catch {}
-  for (const n of names) {
-    try {
-      const r: RunState = JSON.parse(fs.readFileSync(path.join(paths().runs, n), "utf8"));
-      if (r.launchId === launchId && (!best || r.updatedAt > best.updatedAt)) best = r;
-    } catch {}
-  }
+  for (const r of readRuns()) if (r.launchId === launchId && (!best || r.updatedAt > best.updatedAt)) best = r;
   return best;
 }
 
@@ -56,32 +62,22 @@ export async function runTap(stdin: string, env: NodeJS.ProcessEnv): Promise<str
   let banner = "";
   let user = "";
   try {
-    const run = record(stdin, env);
-    const f = run.fiveHour;
-    if (f && f.pct >= loadConfig().threshold) {
-      const t = new Date(f.resetsAt * 1000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-      banner = `Twinjet: Claude at ${Math.round(f.pct)}% (resets ${t}). Exit Claude to continue in Codex.`;
-    }
+    const d = decideAfterClaude(record(stdin, env), loadConfig().threshold, Date.now());
+    if (d.kind === "offer-codex")
+      banner = `Twinjet: Claude at ${Math.round(d.pct)}% of its ${d.window} limit (resets ${when(d.resetsAt)}). Exit Claude to continue in Codex.`;
   } catch (e) {
-    logError(e);
+    logError("tap", e);
   }
   try {
     const cmd = env.TWINJET_USER_STATUSLINE;
     if (cmd) {
+      // shortcut: under heavy load spawn can fail; status line then shows only Twinjet's banner for one refresh
       const r = spawnSync("sh", ["-c", cmd], { input: stdin, env, timeout: 5000, encoding: "utf8" });
       if (!r.error) user = r.stdout ?? "";
     }
   } catch (e) {
-    logError(e);
+    logError("tap", e);
   }
   if (!banner) return user;
   return user ? `${user.replace(/\n$/, "")}\n${banner}` : banner;
-}
-
-function logError(e: unknown): void {
-  try {
-    const msg = (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ");
-    fs.mkdirSync(paths().home, { recursive: true });
-    fs.appendFileSync(paths().errors, `${new Date().toISOString()} tap ${msg}\n`);
-  } catch {}
 }

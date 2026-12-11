@@ -1,37 +1,21 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { askYesNo } from "./ask.ts";
 import { loadConfig } from "./config.ts";
+import { detectTestCommand } from "./evidence.ts";
 import { buildBack, buildForward } from "./handoff.ts";
 import { ensureDirs, paths } from "./paths.ts";
-import { findRunByLaunch, type RunState } from "./tap.ts";
+import { decideAfterClaude, findRunByLaunch } from "./tap.ts";
 import { codexBudget } from "./usage.ts";
-
-export type Decision = { kind: "exit" } | { kind: "offer-codex"; pct: number; resetsAt: number; window: "5-hour" | "weekly" };
-
-export function decideAfterClaude(run: RunState | undefined, threshold: number, nowMs: number): Decision {
-  let best: Decision = { kind: "exit" };
-  for (const [window, w] of [["5-hour", run?.fiveHour], ["weekly", run?.sevenDay]] as const) {
-    if (!w || w.pct < threshold || w.resetsAt * 1000 <= nowMs) continue;
-    // both windows full: the later reset is the one that binds
-    if (best.kind === "exit" || w.resetsAt > best.resetsAt) best = { kind: "offer-codex", pct: w.pct, resetsAt: w.resetsAt, window };
-  }
-  return best;
-}
+import { logError, pendingFile, real, resumeCommand, when } from "./util.ts";
 
 const PASS_FLAGS = new Set(["-p", "--print", "-h", "--help", "-v", "--version"]);
 const SUBCOMMANDS = new Set(["mcp", "config", "update", "doctor", "install", "setup-token", "agents", "plugin", "attach", "logs", "stop", "kill", "rm", "ultrareview"]);
 const flag = (argv: string[], names: string[]) => argv.some((a) => names.some((n) => a === n || a.startsWith(n + "=")));
-
-const when = (resetsAt: number) => {
-  const d = new Date(resetsAt * 1000);
-  const t = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  return d.toDateString() === new Date().toDateString() ? t : `${t}, ${d.toLocaleDateString("en-US", { weekday: "long" })}`;
-};
 
 function userStatusLine(cwd: string): { command: string; padding?: number } | undefined {
   for (const f of [path.join(cwd, ".claude", "settings.local.json"), path.join(cwd, ".claude", "settings.json"), path.join(paths().claudeHome, "settings.json")]) {
@@ -42,26 +26,23 @@ function userStatusLine(cwd: string): { command: string; padding?: number } | un
   }
 }
 
-// Newest switch-back pack for this folder that knows Codex's session, so Codex can pick it up again.
-function lastCodexSession(cwd: string): string | undefined {
+// Newest switch-back pack for this Claude session that knows Codex's session, so Codex can pick it up again.
+function lastCodexSession(cwd: string, claudeSessionId: string): string | undefined {
   let best: { id: string; at: string } | undefined;
   let dirs: string[] = [];
   try { dirs = fs.readdirSync(paths().handoffs); } catch {}
   for (const d of dirs) {
     try {
       const m = JSON.parse(fs.readFileSync(path.join(paths().handoffs, d, "meta.json"), "utf8"));
-      if (m.direction === "back" && m.cwd === cwd && typeof m.codexSessionId === "string" && m.codexSessionId && (!best || m.createdAt > best.at))
+      if (m.direction === "back" && m.cwd === cwd && m.claudeSessionId === claudeSessionId && typeof m.codexSessionId === "string" && m.codexSessionId && (!best || m.createdAt > best.at))
         best = { id: m.codexSessionId, at: m.createdAt };
     } catch {}
   }
   return best?.id;
 }
 
-function logError(where: string, e: unknown): void {
-  try {
-    fs.appendFileSync(paths().errors, `${new Date().toISOString()} ${where} ${(e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ")}\n`);
-  } catch {}
-}
+const onPath = (bin: string, env: NodeJS.ProcessEnv) =>
+  (env.PATH ?? "").split(path.delimiter).some((d) => { try { fs.accessSync(path.join(d, bin), fs.constants.X_OK); return true; } catch { return false; } });
 
 export async function runTwinjet(
   argv: string[],
@@ -72,11 +53,13 @@ export async function runTwinjet(
   const env = io.env ?? process.env;
   const say = (s: string) => output.write(s + "\n");
 
-  // While a child runs it owns Ctrl-C; otherwise exit so process "exit" handlers kill test runs.
+  // While a child runs it owns Ctrl-C and hangups; otherwise exit so process "exit" handlers kill test runs.
   let child: ChildProcess | undefined;
   const onInt = () => { if (!child) process.exit(130); };
+  const onHup = () => { if (!child) process.exit(129); };
   const onTerm = () => { child?.kill("SIGTERM"); process.exit(143); };
   process.on("SIGINT", onInt);
+  process.on("SIGHUP", onHup);
   process.on("SIGTERM", onTerm);
 
   const run = (cmd: string, args: string[], childEnv: NodeJS.ProcessEnv): Promise<{ code: number; error?: Error; ms: number }> => {
@@ -89,11 +72,14 @@ export async function runTwinjet(
       c.on("exit", (code, sig) => done({ code: code ?? 128 + (sig ? os.constants.signals[sig] : 0) }));
     });
   };
+  const failedFast = (r: { code: number; error?: Error; ms: number }) => !!r.error || (r.code !== 0 && r.ms < 3000);
 
-  const build = async <T>(f: () => Promise<T>): Promise<T | undefined> => {
+  const build = async <T>(cwd: string, f: () => Promise<T>, after = " Nothing was switched."): Promise<T | undefined> => {
+    const cmd = detectTestCommand(cwd);
+    say(cmd ? `Building the handoff (running ${cmd}, up to 3 min)...` : "Building the handoff...");
     try { return await f(); } catch (e) {
       logError("handoff", e);
-      say(`Twinjet could not build the handoff: ${e instanceof Error ? e.message : String(e)}. Nothing was switched.`);
+      say(`Twinjet could not build the handoff: ${e instanceof Error ? e.message : String(e)}.${after}`);
     }
   };
 
@@ -104,9 +90,15 @@ export async function runTwinjet(
       return (await run("claude", argv, env)).code;
     }
 
-    const { threshold } = loadConfig();
+    const { threshold, neverHandoff } = loadConfig();
     ensureDirs();
     const cwd = process.cwd();
+    // Resuming a session through twinjet picks up its pending switch-back.
+    const ri = argv.findIndex((a) => a === "-r" || a === "--resume");
+    const resumeId = ri >= 0 ? argv[ri + 1] : argv.find((a) => a.startsWith("--resume="))?.slice(9);
+    if (resumeId) fs.rmSync(pendingFile(resumeId), { force: true });
+    if (neverHandoff.includes(real(cwd))) return (await run("claude", argv, env)).code;
+
     const launchId = randomUUID();
     const user = userStatusLine(cwd);
     const cli = fileURLToPath(new URL(`./cli${path.extname(fileURLToPath(import.meta.url))}`, import.meta.url));
@@ -115,6 +107,7 @@ export async function runTwinjet(
     const claudeEnv = { ...env, TWINJET_LAUNCH_ID: launchId, ...(user ? { TWINJET_USER_STATUSLINE: user.command } : {}) };
     const resuming = flag(argv, ["-r", "--resume", "-c", "--continue", "--session-id"]);
     let claudeArgs = [...(resuming ? [] : ["--session-id", randomUUID()]), "--settings", settings, ...argv];
+    const checkpointDir = path.join(paths().handoffs, `${path.basename(cwd)}-${createHash("sha1").update(real(cwd)).digest("hex").slice(0, 8)}-checkpoint`);
 
     for (;;) {
       // Checkpoint while Claude runs near the limit, so a handoff exists even if usage jumps past 100%.
@@ -122,7 +115,7 @@ export async function runTwinjet(
       const checkpoint = setInterval(() => {
         const r = findRunByLaunch(launchId);
         if (pending || Math.max(r?.fiveHour?.pct ?? 0, r?.sevenDay?.pct ?? 0) < threshold - 5) return;
-        pending = buildForward({ cwd, transcriptPath: r!.transcriptPath || undefined, runTests: false, outDir: path.join(paths().handoffs, `${path.basename(cwd)}-checkpoint`) })
+        pending = buildForward({ cwd, transcriptPath: r!.transcriptPath || undefined, runTests: false, outDir: checkpointDir })
           .then(() => {}, (e) => logError("checkpoint", e))
           .finally(() => { pending = undefined; });
       }, io.checkpointMs ?? 180000);
@@ -133,15 +126,26 @@ export async function runTwinjet(
       const state = findRunByLaunch(launchId);
       const d = decideAfterClaude(state, threshold, Date.now());
       if (d.kind === "exit" || !state) return claude.code;
+      if (!onPath("codex", env)) {
+        say("Codex isn't installed, so Twinjet can't hand off. Install it: npm i -g @openai/codex");
+        return claude.code;
+      }
       const budget = codexBudget();
       say(`Claude is at ${Math.round(d.pct)}% of its ${d.window} limit (resets ${when(d.resetsAt)}).`);
       say(`Codex budget left: ${budget ? `${Math.round(100 - budget.pct)}%` : "unknown"}`);
       say("Saying yes shares this repo with OpenAI (Codex).");
       if (!(await askYesNo("Continue in Codex? [y/n]", input, output))) return claude.code;
 
-      const fwd = await build(() => buildForward({ cwd, transcriptPath: state.transcriptPath || undefined, runTests: true }));
-      if (!fwd) return claude.code;
-      const prev = lastCodexSession(cwd);
+      const hasCheckpoint = fs.existsSync(path.join(checkpointDir, "codex-prompt.txt"));
+      let fwd = await build(cwd, () => buildForward({ cwd, transcriptPath: state.transcriptPath || undefined, runTests: true }), hasCheckpoint ? "" : undefined);
+      if (!fwd) {
+        try {
+          const at = JSON.parse(fs.readFileSync(path.join(checkpointDir, "meta.json"), "utf8")).createdAt;
+          fwd = { dir: checkpointDir, prompt: fs.readFileSync(path.join(checkpointDir, "codex-prompt.txt"), "utf8") };
+          say(`Using a checkpoint from ${when(Date.parse(at) / 1000)}.`);
+        } catch { return claude.code; }
+      }
+      const prev = lastCodexSession(cwd, state.sessionId);
       const resetMs = d.resetsAt * 1000;
       let notified = false;
       const notify = process.platform === "darwin" && !env.TWINJET_NO_NOTIFY
@@ -153,23 +157,32 @@ export async function runTwinjet(
             .on("error", () => {}).unref();
         }, 30000)
         : undefined;
-      const codex = await run("codex", prev ? ["resume", prev, fwd.prompt] : [fwd.prompt], env);
+      let codex = await run("codex", prev ? ["resume", prev, fwd.prompt] : [fwd.prompt], env);
+      // an old Codex session can be gone: start a fresh one instead
+      if (prev && failedFast(codex)) codex = await run("codex", [fwd.prompt], env);
       clearInterval(notify);
-      if (codex.error || (codex.code !== 0 && codex.ms < 3000)) {
+      if (failedFast(codex)) {
         say(`Codex could not start. Your handoff is at ${fwd.dir}`);
         return 1;
       }
+      const forwardDir = fwd.dir;
+      const back = () => build(cwd, () => buildBack({ cwd, forwardDir, claudeSessionId: state.sessionId, runTests: true }));
       if (Date.now() < resetMs) {
-        say(`Claude resets at ${when(d.resetsAt)}. Run "twinjet" again after that to switch back.`);
+        // Codex is done before Claude is back: write the switch-back now, run it later.
+        const b = await back();
+        if (!b) return codex.code;
+        fs.writeFileSync(pendingFile(state.sessionId), JSON.stringify({ sessionId: state.sessionId, cwd, backDir: b.dir, resetsAt: d.resetsAt }, null, 2) + "\n");
+        say(`Claude resets at ${when(d.resetsAt)}. To switch back then, run: ${resumeCommand(state.sessionId, b.dir)}`);
         return codex.code;
       }
       if (!(await askYesNo("Claude's limit has reset. Switch back to Claude? [y/n]", input, output))) return codex.code;
-      const back = await build(() => buildBack({ cwd, forwardDir: fwd.dir, claudeSessionId: state.sessionId, runTests: true }));
-      if (!back) return codex.code;
-      claudeArgs = ["--resume", state.sessionId, "--settings", settings, back.prompt];
+      const b = await back();
+      if (!b) return codex.code;
+      claudeArgs = ["--resume", state.sessionId, "--settings", settings, b.prompt];
     }
   } finally {
     process.removeListener("SIGINT", onInt);
+    process.removeListener("SIGHUP", onHup);
     process.removeListener("SIGTERM", onTerm);
   }
 }

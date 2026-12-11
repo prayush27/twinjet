@@ -9,6 +9,7 @@ export function paths() {
     home,
     runs: path.join(home, "runs"),
     handoffs: path.join(home, "handoffs"),
+    pending: path.join(home, "pending"),
     config: path.join(home, "config.json"),
     errors: path.join(home, "errors.log"),
     claudeHome: process.env.TWINJET_CLAUDE_HOME || path.join(os.homedir(), ".claude"),
@@ -16,7 +17,9 @@ export function paths() {
   };
 }
 
+// Packs hold code and transcripts: only the user may read them.
 export function ensureDirs(): void {
   const p = paths();
-  for (const d of [p.home, p.runs, p.handoffs]) fs.mkdirSync(d, { recursive: true });
+  for (const d of [p.home, p.runs, p.handoffs, p.pending]) fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+  if (fs.statSync(p.home).mode & 0o077) fs.chmodSync(p.home, 0o700);
 }

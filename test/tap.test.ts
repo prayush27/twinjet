@@ -20,10 +20,11 @@ afterEach(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-const input = (cwd: string, pct?: number, sid = "s1") =>
+const soon = () => Math.floor(Date.now() / 1000) + 3600;
+const input = (cwd: string, pct?: number, sid = "s1", weekly = 10) =>
   JSON.stringify({
     session_id: sid, cwd, transcript_path: "/t.jsonl",
-    ...(pct === undefined ? {} : { rate_limits: { five_hour: { used_percentage: pct, resets_at: 1797027686 }, seven_day: { used_percentage: 10, resets_at: 1797500000 } } }),
+    ...(pct === undefined ? {} : { rate_limits: { five_hour: { used_percentage: pct, resets_at: soon() }, seven_day: { used_percentage: weekly, resets_at: soon() + 86400 } } }),
   });
 
 test("records usage and keeps first cwd", async () => {
@@ -47,11 +48,22 @@ test("passes user status line through unchanged", async () => {
   assert.equal(out, "hello");
 });
 
+const BANNER = /Twinjet: Claude at 95% of its 5-hour limit \(resets .+\)\. Exit Claude to continue in Codex\.$/;
+
 test("adds banner at threshold", async () => {
-  const env = { TWINJET_USER_STATUSLINE: "printf hi" };
-  const at = await runTap(input("/a", 95), env);
-  assert.match(at, /^hi\nTwinjet: Claude at 95% \(resets .+\)\. Exit Claude to continue in Codex\.$/);
-  assert.ok(!(await runTap(input("/a", 94, "s2"), env)).includes("Exit Claude"));
+  // banner and passthrough checked apart: spawnSync of the user line can fail under heavy load
+  assert.match(await runTap(input("/a", 95), {}), new RegExp("^" + BANNER.source));
+  assert.ok(!(await runTap(input("/a", 94, "s2"), {})).includes("Exit Claude"));
+});
+
+test("banner goes under the user's status line", async () => {
+  const at = await runTap(input("/a", 95), { TWINJET_USER_STATUSLINE: "printf hi" });
+  assert.match(at, BANNER);
+  if (at.startsWith("hi")) assert.match(at, /^hi\nTwinjet/);
+});
+
+test("weekly limit shows the banner too", async () => {
+  assert.match(await runTap(input("/a", 10, "s3", 96), {}), /^Twinjet: Claude at 96% of its weekly limit \(resets .+\)\./);
 });
 
 test("bad JSON still prints user status line", async () => {

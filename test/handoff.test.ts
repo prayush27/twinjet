@@ -253,3 +253,18 @@ test("back pack: no codex session found", async () => {
   assert.match(fs.readFileSync(path.join(dir, "HANDOFF.md"), "utf8"), /No Codex session was found/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "meta.json"), "utf8")).codexSessionId, undefined);
 });
+
+test("forward, second cycle: Twinjet's own back prompt is not the goal or a user message", async () => {
+  const { cwd, transcript } = project();
+  const fwd = await buildForward({ cwd, transcriptPath: transcript, runTests: false, now: NOW });
+  const back = await buildBack({ cwd, forwardDir: fwd.dir, claudeSessionId: "x", runTests: false, now: NOW });
+  const line = { type: "user", turnOrigin: "human", timestamp: "2026-01-01T12:00:00.000Z", message: { content: back.prompt } };
+  fs.appendFileSync(transcript, JSON.stringify(line) + "\n");
+  const { dir } = await buildForward({ cwd, transcriptPath: transcript, runTests: false, now: new Date(2026, 0, 2, 15, 0, 0) });
+  const md = fs.readFileSync(path.join(dir, "HANDOFF.md"), "utf8");
+  assert.match(section(md, "1. The goal"), /Add a greet function/);
+  assert.doesNotMatch(md, /usage limit has reset/);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, "details", "01-your-messages.md"), "utf8"), /usage limit has reset/);
+});
+
+const section = (md: string, title: string) => md.split(`## ${title}`)[1]?.split("\n## ")[0] ?? "";

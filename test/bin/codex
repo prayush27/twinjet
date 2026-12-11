@@ -3,4 +3,5 @@
 import fs from "node:fs";
 const e = process.env;
 if (e.FAKE_LOG) fs.appendFileSync(e.FAKE_LOG, JSON.stringify({ cmd: "codex", argv: process.argv.slice(2) }) + "\n");
-setTimeout(() => process.exit(Number(e.FAKE_CODEX_EXIT || 0)), Number(e.FAKE_CODEX_SLEEP || 0));
+const exit = process.argv[2] === "resume" && e.FAKE_CODEX_RESUME_EXIT ? e.FAKE_CODEX_RESUME_EXIT : e.FAKE_CODEX_EXIT;
+setTimeout(() => process.exit(Number(exit || 0)), Number(e.FAKE_CODEX_SLEEP || 0));

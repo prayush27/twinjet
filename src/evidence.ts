@@ -24,7 +24,9 @@ export function gitInfo(cwd: string, sinceIso?: string): GitInfo {
   // stdout only, and nothing on failure (e.g. `git diff HEAD` in a repo with no commits)
   const g = (...a: string[]) => { const r = sh(["git", ...a], cwd, 60000, { stderr: false }); return r.code === 0 ? r.out : ""; };
   const fmt = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
-  let diff = g("diff", ...fmt, "HEAD");
+  // no commits yet: HEAD doesn't exist, so show what is staged
+  const base = sh(["git", "rev-parse", "--verify", "-q", "HEAD"], cwd).code === 0 ? "HEAD" : "--cached";
+  let diff = g("diff", ...fmt, base);
   if (diff.length > MAX_DIFF) diff = diff.slice(0, MAX_DIFF) + "\n[diff truncated]";
   const lines = (s: string) => s.split("\n").filter(Boolean);
   return {
@@ -32,7 +34,7 @@ export function gitInfo(cwd: string, sinceIso?: string): GitInfo {
     root: g("rev-parse", "--show-toplevel").trim(),
     branch: g("branch", "--show-current").trim() || "(detached)",
     status: g("status", "--short", "--branch").trimEnd(),
-    stat: g("diff", ...fmt, "HEAD", "--stat").trimEnd(),
+    stat: g("diff", ...fmt, base, "--stat").trimEnd(),
     diff,
     untracked: g("ls-files", "-z", "--others", "--exclude-standard").split("\0").filter(Boolean).slice(0, 200),
     sessionCommits: sinceIso ? lines(g("log", `--since=${sinceIso}`, "--format=%h %s")) : [],
@@ -53,7 +55,7 @@ export function detectTestCommand(cwd: string): string | undefined {
   }
   if (has("Cargo.toml")) return "cargo test";
   if (has("go.mod")) return "go test ./...";
-  if (has("pytest.ini") || (has("tests") && statSync(join(cwd, "tests")).isDirectory()) || (has("pyproject.toml") && read("pyproject.toml").includes("pytest"))) return "python3 -m pytest -q";
+  if (!has("package.json") && (has("pytest.ini") || (has("tests") && statSync(join(cwd, "tests")).isDirectory()) || (has("pyproject.toml") && read("pyproject.toml").includes("pytest")))) return "python3 -m pytest -q";
   if (has("Makefile") && /^test:/m.test(read("Makefile"))) return "make test";
   return undefined;
 }

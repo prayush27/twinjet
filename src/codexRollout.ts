@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { paths } from "./paths.ts";
+import { real } from "./util.ts";
 import { rolloutFiles } from "./usage.ts";
 
 export type CodexSession = {
@@ -19,7 +20,6 @@ const textOf = (c: unknown): string =>
 const INJECTED = ["<environment_context>", "<user_instructions>", "<INSTRUCTIONS>", "<user_shell_command>", "# AGENTS.md instructions"];
 
 export function findCodexSession(cwd: string, sinceMs: number): string | undefined {
-  const real = (p: string) => { try { return fs.realpathSync(p); } catch { return p; } };
   const want = real(cwd);
   for (const { f, m } of rolloutFiles(path.join(paths().codexHome, "sessions"))) { // newest first
     if (m < sinceMs) continue;

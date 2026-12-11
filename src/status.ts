@@ -2,9 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { paths } from "./paths.ts";
-import type { RunState } from "./tap.ts";
 import { codexBudget } from "./usage.ts";
-import { loadConfig, setThreshold } from "./config.ts";
+import { loadConfig, setThreshold, toggleNeverHandoff } from "./config.ts";
+import { readRuns, real, resumeCommand, when } from "./util.ts";
 import { buildForward } from "./handoff.ts";
 
 export const HELP = `Twinjet: two engines, zero downtime. Type twinjet where you'd type claude.
@@ -14,6 +14,7 @@ export const HELP = `Twinjet: two engines, zero downtime. Type twinjet where you
   twinjet handoff --preview     print the handoff for this folder (tests not run)
   twinjet handoff now           build the handoff now (tests run), print its folder
   twinjet config threshold N    switch prompt at N% used, 90 to 99 (default 95)
+  twinjet config never-handoff  turn handoffs off (or back on) for this folder
   twinjet doctor                check claude, codex, node, git, skills, status line
   twinjet help                  this text
 
@@ -22,20 +23,8 @@ Run claude --help to see Claude's own flags.
 `;
 
 // Newest first, only runs updated within maxAgeMs.
-function readRunsRecent(maxAgeMs: number): RunState[] {
-  const out: RunState[] = [];
-  let names: string[] = [];
-  try { names = fs.readdirSync(paths().runs).filter((n) => n.endsWith(".json")); } catch {}
-  for (const n of names) {
-    try {
-      const r: RunState = JSON.parse(fs.readFileSync(path.join(paths().runs, n), "utf8"));
-      if (typeof r.cwd === "string" && Date.now() - r.updatedAt <= maxAgeMs) out.push(r);
-    } catch {}
-  }
-  return out.sort((a, b) => b.updatedAt - a.updatedAt);
-}
-
-const clock = (epochSec: number) => new Date(epochSec * 1000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+const readRunsRecent = (maxAgeMs: number) =>
+  readRuns().filter((r) => typeof r.cwd === "string" && Date.now() - r.updatedAt <= maxAgeMs).sort((a, b) => b.updatedAt - a.updatedAt);
 
 export function status(): string {
   const lines: string[] = [];
@@ -43,9 +32,17 @@ export function status(): string {
   if (!runs.length) lines.push("No Claude sessions recorded yet.");
   for (const r of runs) {
     const parts = [path.basename(r.cwd) || r.cwd];
-    if (r.fiveHour) parts.push(`Claude 5-hour ${Math.round(r.fiveHour.pct)}% (resets ${clock(r.fiveHour.resetsAt)})`);
+    if (r.fiveHour) parts.push(`Claude 5-hour ${Math.round(r.fiveHour.pct)}% (resets ${when(r.fiveHour.resetsAt)})`);
     if (r.sevenDay) parts.push(`weekly ${Math.round(r.sevenDay.pct)}%`);
     lines.push(parts.join("  "));
+  }
+  let pend: string[] = [];
+  try { pend = fs.readdirSync(paths().pending).filter((n) => n.endsWith(".json")); } catch {}
+  for (const n of pend) {
+    try {
+      const p = JSON.parse(fs.readFileSync(path.join(paths().pending, n), "utf8"));
+      lines.push(`Switch back pending: ${path.basename(p.cwd)} after ${when(p.resetsAt)}: ${resumeCommand(p.sessionId, p.backDir)}`);
+    } catch {}
   }
   const cx = codexBudget();
   lines.push(cx ? `Codex: ${Math.min(100, Math.max(0, Math.round(100 - cx.pct)))}% left` : "Codex: unknown");
@@ -59,7 +56,6 @@ export async function handoff(mode: string | undefined): Promise<number> {
     return 1;
   }
   const cwd = process.cwd();
-  const real = (d: string) => { try { return fs.realpathSync(d); } catch { return d; } };
   const run = readRunsRecent(Infinity).find((r) => real(r.cwd) === real(cwd));
   if (!run) console.log("No Claude session recorded for this folder; using git and tests only.");
   let dir: string;
@@ -74,8 +70,13 @@ export async function handoff(mode: string | undefined): Promise<number> {
 }
 
 export function configCmd(args: string[]): number {
+  if (args[0] === "never-handoff" && args.length === 1) {
+    const dir = real(process.cwd());
+    console.log(`Never hand off from ${dir}: ${toggleNeverHandoff(dir) ? "on" : "off"}`);
+    return 0;
+  }
   if (args[0] !== "threshold" || args.length !== 2) {
-    process.stderr.write("usage: twinjet config threshold N\n");
+    process.stderr.write("usage: twinjet config threshold N | never-handoff\n");
     return 1;
   }
   const n = Number(args[1]);

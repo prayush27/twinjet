@@ -5,7 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { askYesNo } from "../src/ask.ts";
-import { decideAfterClaude, runTwinjet } from "../src/session.ts";
+import { runTwinjet } from "../src/session.ts";
+import { decideAfterClaude } from "../src/tap.ts";
+import { status } from "../src/status.ts";
+import { real } from "../src/util.ts";
+import { createHash } from "node:crypto";
 
 const BIN = path.resolve(import.meta.dirname, "bin");
 // Hermetic PATH: fake claude/codex first, node symlinked in (they use env node), never the real claude/codex dirs.
@@ -132,16 +136,79 @@ test("e2e: Claude well under the limit -> no question, Claude's exit code", asyn
   assert.equal(calls()[0].argv.at(-1), "hello");
 });
 
-test("e2e: resumes the previous Codex session; reset not reached yet", async () => {
-  const back = path.join(process.env.TWINJET_HOME!, "handoffs", "proj-20261211-000000-back");
+const SID = "11111111-2222-3333-4444-555555555555";
+const backMeta = (name: string, claudeSessionId: string, codexSessionId: string) => {
+  const back = path.join(process.env.TWINJET_HOME!, "handoffs", name);
   fs.mkdirSync(back, { recursive: true });
-  fs.writeFileSync(path.join(back, "meta.json"), JSON.stringify({ direction: "back", cwd: process.cwd(), createdAt: new Date().toISOString(), codexSessionId: "cx-1" }));
+  fs.writeFileSync(path.join(back, "meta.json"), JSON.stringify({ direction: "back", cwd: process.cwd(), createdAt: new Date().toISOString(), claudeSessionId, codexSessionId }));
+};
+
+test("e2e: resumes this session's Codex; Codex exits before reset -> back pack, command, pending in status", async () => {
+  backMeta("proj-20261211-000000-back", SID, "cx-1");
   const t = terminal(["y"]);
-  const code = await runTwinjet([], { ...t, env: env({ FAKE_PCT: "97", FAKE_RESET_IN: "3600" }) });
+  const code = await runTwinjet(["--session-id", SID], { ...t, env: env({ FAKE_PCT: "97", FAKE_RESET_IN: "3600" }) });
   assert.equal(code, 0);
-  const cx = calls()[1];
-  assert.deepEqual(cx.argv.slice(0, 2), ["resume", "cx-1"]);
-  assert.match(t.text(), /Claude resets at .+\. Run "twinjet" again after that to switch back\./);
+  assert.deepEqual(calls()[1].argv.slice(0, 2), ["resume", "cx-1"]);
+  assert.match(t.text(), /Building the handoff\.\.\.\n/);
+  const m = t.text().match(/Claude resets at .+\. To switch back then, run: twinjet --resume (\S+) "\$\(cat (\S+)\/claude-prompt\.txt\)"\n/);
+  assert.ok(m, t.text());
+  assert.equal(m[1], SID);
+  assert.ok(fs.existsSync(path.join(m[2], "claude-prompt.txt")));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(m[2], "meta.json"), "utf8")).direction, "back");
+  const pending = path.join(process.env.TWINJET_HOME!, "pending", `${SID}.json`);
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(pending, "utf8"))).sort(), ["backDir", "cwd", "resetsAt", "sessionId"]);
+  assert.match(status(), new RegExp(`Switch back pending: proj after .+: twinjet --resume ${SID} `));
+  // resuming that session through twinjet clears it
+  await runTwinjet(["--resume", SID, "go"], { ...terminal([]), env: env({}) });
+  assert.ok(!fs.existsSync(pending));
+  assert.doesNotMatch(status(), /Switch back pending/);
+});
+
+test("e2e: another Claude session's Codex is not reused", async () => {
+  backMeta("proj-20261211-000000-back", "someone-else", "cx-other");
+  const t = terminal(["y"]);
+  await runTwinjet(["--session-id", SID], { ...t, env: env({ FAKE_PCT: "97", FAKE_RESET_IN: "3600" }) });
+  assert.notEqual(calls()[1].argv[0], "resume");
+});
+
+test("e2e: codex resume failing fast retries once with a fresh Codex", async () => {
+  backMeta("proj-20261211-000000-back", SID, "cx-1");
+  const t = terminal(["y"]);
+  const code = await runTwinjet(["--session-id", SID], { ...t, env: env({ FAKE_PCT: "97", FAKE_RESET_IN: "3600", FAKE_CODEX_RESUME_EXIT: "1" }) });
+  const c = calls();
+  assert.deepEqual(c.map((x) => x.cmd), ["claude", "codex", "codex"]);
+  assert.equal(c[1].argv[0], "resume");
+  assert.match(c[2].argv[0], /^You are taking over/);
+  assert.doesNotMatch(t.text(), /could not start/);
+  assert.equal(code, 0);
+});
+
+test("e2e: progress line names the test command", async () => {
+  fs.writeFileSync("package.json", JSON.stringify({ scripts: { test: "true" } }));
+  const t = terminal(["y"]);
+  await runTwinjet([], { ...t, env: env({ FAKE_PCT: "97", FAKE_RESET_IN: "3600" }) });
+  assert.match(t.text(), /Building the handoff \(running npm test --silent, up to 3 min\)\.\.\.\n/);
+});
+
+test("e2e: folder set to never hand off -> no question, plain Claude, no checkpoint", async () => {
+  fs.mkdirSync(process.env.TWINJET_HOME!, { recursive: true });
+  fs.writeFileSync(path.join(process.env.TWINJET_HOME!, "config.json"), JSON.stringify({ neverHandoff: [real(process.cwd())] }));
+  const t = terminal([]);
+  const code = await runTwinjet([], { ...t, checkpointMs: 20, env: env({ FAKE_PCT: "99", FAKE_CLAUDE_EXIT: "7", FAKE_CLAUDE_SLEEP: "200" }) });
+  assert.equal(code, 7);
+  assert.equal(t.text(), "");
+  assert.deepEqual(calls().map((x) => x.cmd), ["claude"]);
+  assert.ok(!calls()[0].argv.includes("--settings"));
+  assert.ok(!fs.existsSync(path.join(process.env.TWINJET_HOME!, "handoffs")) || !fs.readdirSync(path.join(process.env.TWINJET_HOME!, "handoffs")).length);
+});
+
+test("e2e: codex not installed -> install hint, no question, Claude's code", async () => {
+  const only = fs.mkdtempSync(path.join(tmp, "bin-"));
+  fs.symlinkSync(path.join(BIN, "claude"), path.join(only, "claude"));
+  const t = terminal(["y"]);
+  const code = await runTwinjet([], { ...t, env: env({ FAKE_PCT: "97", FAKE_CLAUDE_EXIT: "8", PATH: `${only}:${NODE_DIR}:/usr/bin:/bin` }) });
+  assert.equal(code, 8);
+  assert.equal(t.text(), "Codex isn't installed, so Twinjet can't hand off. Install it: npm i -g @openai/codex\n");
 });
 
 test("e2e: answering no keeps Claude's exit code and starts no Codex", async () => {
@@ -154,7 +221,25 @@ test("e2e: answering no keeps Claude's exit code and starts no Codex", async () 
 test("e2e: checkpoint is written while Claude runs near the limit", async () => {
   const t = terminal([]);
   await runTwinjet([], { ...t, checkpointMs: 50, env: env({ FAKE_PCT: "91", FAKE_CLAUDE_SLEEP: "600" }) });
-  assert.ok(fs.existsSync(path.join(process.env.TWINJET_HOME!, "handoffs", "proj-checkpoint", "HANDOFF.md")));
+  assert.ok(fs.existsSync(path.join(process.env.TWINJET_HOME!, "handoffs", checkpointName(), "HANDOFF.md")));
+});
+
+const checkpointName = () => `proj-${createHash("sha1").update(real(process.cwd())).digest("hex").slice(0, 8)}-checkpoint`;
+
+test("e2e: final build fails -> falls back to the checkpoint pack", async () => {
+  const handoffs = path.join(process.env.TWINJET_HOME!, "handoffs");
+  const cp = path.join(handoffs, checkpointName());
+  fs.mkdirSync(cp, { recursive: true });
+  fs.writeFileSync(path.join(cp, "HANDOFF.md"), "# cp\n");
+  fs.writeFileSync(path.join(cp, "codex-prompt.txt"), "CHECKPOINT PROMPT");
+  fs.writeFileSync(path.join(cp, "meta.json"), JSON.stringify({ direction: "forward", cwd: process.cwd(), createdAt: new Date().toISOString() }));
+  fs.chmodSync(handoffs, 0o555); // a fresh pack cannot be created
+  const t = terminal(["y"]);
+  try {
+    await runTwinjet([], { ...t, env: env({ FAKE_PCT: "96", FAKE_RESET_IN: "3600" }) });
+  } finally { fs.chmodSync(handoffs, 0o755); }
+  assert.match(t.text(), /Twinjet could not build the handoff: .+\.\nUsing a checkpoint from .+\.\n/);
+  assert.deepEqual(calls()[1], { cmd: "codex", argv: ["CHECKPOINT PROMPT"] });
 });
 
 test("e2e: passthrough and --settings run plain claude", async () => {
@@ -188,7 +273,7 @@ test("e2e: a handoff that cannot be built switches nothing and keeps Claude's co
   fs.chmodSync(handoffs, 0o755);
   assert.equal(code, 6);
   assert.deepEqual(calls().map((x) => x.cmd), ["claude"]);
-  assert.match(t.text(), /Twinjet could not build the handoff: .+\. Nothing was switched\.\n$/);
+  assert.match(t.text(), /Building the handoff\.\.\.\nTwinjet could not build the handoff: .+\. Nothing was switched\.\n$/);
 });
 
 test("e2e: a user-passed --session-id is used as is, not duplicated", async () => {

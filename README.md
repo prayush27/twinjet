@@ -9,7 +9,7 @@ Twinjet runs Claude Code in your terminal tab. When you near Claude's usage limi
 1. You type `twinjet` and use Claude Code as you normally would. It is the real, unmodified `claude`.
 2. At 95% of Claude's limit (you can set 90 to 99), Twinjet asks whether to continue in Codex. The prompt shows when Claude resets and how much Codex budget is left.
 3. If you say yes, Codex opens in the same tab with a handoff for that project: what is done, what was verified, what failed, and what is next.
-4. When Claude's limit resets, Twinjet asks whether to switch back. If you say yes, your original Claude conversation resumes in the same tab, along with a report of what Codex did.
+4. When Claude's limit resets, Twinjet asks whether to switch back. If you say yes, your original Claude conversation resumes in the same tab, along with a report of what Codex did. If you quit Codex before Claude resets, Twinjet writes that report right away and prints the one command that switches back later.
 
 Every switch needs a yes from you. Nothing happens unattended.
 
@@ -22,10 +22,11 @@ Not on npm yet. From a clone: `npm install && npm run build && npm link`, then t
 | Command | What it does |
 | --- | --- |
 | `twinjet` | Start Claude Code. Offers Codex near the limit. |
-| `twinjet status` | Usage of recent Claude sessions, Codex budget left, and your threshold. |
+| `twinjet status` | Usage of recent Claude sessions, any pending switch-back, Codex budget left, and your threshold. |
 | `twinjet handoff --preview` | Print the handoff for this folder without launching anything. Tests are not run. |
 | `twinjet handoff now` | Build the handoff now, run the tests, and print where it was written. |
 | `twinjet config threshold N` | Ask at N% used, from 90 to 99. The default is 95. |
+| `twinjet config never-handoff` | Never offer Codex in this folder. Run it again to turn handoffs back on. |
 | `twinjet doctor` | Check claude, codex, node, git, skills and status line. |
 | `twinjet help` | Show the command list. |
 

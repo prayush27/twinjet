@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { BACK_OPENING, real } from "./util.ts";
 
 export type ToolEvent = { when: string; tool: string; input: Record<string, unknown>; ok: boolean | null; result: string };
 export type ClaudeSession = {
@@ -14,16 +15,6 @@ export type ClaudeSession = {
 };
 
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
-
-// realpath of the nearest existing ancestor, so /tmp and /private/tmp compare equal even for files not on disk.
-function real(p: string): string {
-  const tail: string[] = [];
-  for (let cur = p; ; cur = path.dirname(cur)) {
-    try { return path.join(fs.realpathSync(cur), ...tail.reverse()); } catch {}
-    if (path.dirname(cur) === cur) return p;
-    tail.push(path.basename(cur));
-  }
-}
 
 export function rel(p: string, cwd: string): string {
   if (!path.isAbsolute(p)) return p;
@@ -62,7 +53,7 @@ export function parseClaudeTranscript(file: string | undefined, cwd: string): Cl
       if (human) {
         const raw = typeof content === "string" ? content : Array.isArray(content) ? content.filter((b) => isObj(b) && b.type === "text").map((b) => b.text ?? "").join("\n") : "";
         const t = raw.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
-        if (t) s.user.push([when, t]);
+        if (t && !t.startsWith(BACK_OPENING)) s.user.push([when, t]); // Twinjet's own switch-back prompt is not the user
       }
     } else if (d.type === "assistant" && Array.isArray(content)) {
       for (const b of content) {

@@ -59,6 +59,7 @@ test("detectTestCommand", () => {
   assert.equal(w({ "Cargo.toml": "" }), "cargo test");
   assert.equal(w({ "go.mod": "" }), "go test ./...");
   assert.equal(w({ "pytest.ini": "" }), "python3 -m pytest -q");
+  assert.equal(w({ "package.json": "{}", "pytest.ini": "" }), undefined); // package.json wins: not pytest
   assert.equal(w({ Makefile: "test:\n\ttrue\n" }), "make test");
   assert.equal(w({}), undefined);
 });
@@ -115,6 +116,10 @@ test("repo with no commits: no git errors leak", () => {
   assert.ok(g.isRepo);
   if (!g.isRepo) return;
   assert.equal(g.diff, "");
+  writeFileSync(join(d, "s.txt"), "staged\n");
+  git(d, "add", "s.txt");
+  const s = gitInfo(d);
+  assert.ok(s.isRepo && s.diff.includes("+staged") && s.stat.includes("s.txt"));
   assert.deepEqual(g.sessionCommits, []);
   assert.deepEqual(g.untracked, ["n.txt"]);
   assert.doesNotMatch(JSON.stringify(g), /fatal/);
