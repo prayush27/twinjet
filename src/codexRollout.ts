@@ -13,6 +13,7 @@ export type CodexSession = {
   calls: { when: string; tool: string; input: string; output: string }[];
   patched: string[];
   last?: string;
+  end?: string; // the last timestamped line
 };
 
 const textOf = (c: unknown): string =>
@@ -59,6 +60,7 @@ export function parseCodexRollout(file: string | undefined): CodexSession {
     const p = d?.payload;
     if (!p || typeof p !== "object") continue;
     const when: string = d.timestamp ?? "", typ = p.type;
+    if (typeof d.timestamp === "string" && d.timestamp) s.end = d.timestamp;
     if (d.type === "response_item") {
       if (typ === "message") {
         const t = textOf(p.content).trim();

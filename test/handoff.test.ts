@@ -364,6 +364,8 @@ test("codexCommands: shell args, every cmd in an exec script, a mapped array of 
   assert.deepEqual(codexCommands('{"cmd":"ls -la"}'), ["ls -la"]);
   assert.deepEqual(codexCommands('text(await tools.exec_command({cmd:"git status"}));\ntext(await tools.exec_command({cmd:"npm test --silent"}))'), ["git status", "npm test --silent"]);
   assert.deepEqual(codexCommands('await Promise.allSettled(["git status","npm test"].map(async cmd=>text(await tools.exec_command({cmd}))))'), ["git status", "npm test"]);
+  // script order, not "cmd: literals first"
+  assert.deepEqual(codexCommands('await Promise.allSettled(["npm test"].map(async cmd=>text(await tools.exec_command({cmd}))));\ntext(await tools.exec_command({cmd:"git status"}))'), ["npm test", "git status"]);
 });
 
 const execCall = (when: string, id: string, input: string, output: unknown) =>
@@ -392,6 +394,40 @@ test("codex -> claude: a patch that failed to apply is not listed as an edit", a
   const md = fs.readFileSync(path.join(dir, "HANDOFF.md"), "utf8");
   assert.doesNotMatch(section(md, "2. Done"), /Codex edited/);
   assert.match(section(md, "4. Failed"), /apply_patch `src\/a\.ts` failed/);
+});
+
+test("codex -> claude: a mapped list before a cmd: call still pairs each command with its own exit code", async () => {
+  const { cwd } = project();
+  const out = 'Output:\n{"exit_code":1,"output":"1 failing"}\n{"exit_code":0,"output":"## main"}';
+  const sessionPath = rollout(cwd, (t) => t + execCall("2026-01-01T11:00:15.000Z", "c9",
+    'await Promise.allSettled(["npm test"].map(async cmd=>text(await tools.exec_command({cmd}))));\ntext(await tools.exec_command({cmd:"git status"}))', out));
+  const { dir } = await buildHandoff({ from: "codex", to: "claude", cwd, sessionPath, runTests: false, now: NOW });
+  assert.match(section(fs.readFileSync(path.join(dir, "HANDOFF.md"), "utf8"), "3. Verified"), /Codex ran `npm test` at [^\n]* -> FAILED/);
+});
+
+test("commits: a commit that finishes after its tool call (slow hook) is still in the window", async () => {
+  const { cwd, transcript } = project();
+  process.env.GIT_COMMITTER_DATE = process.env.GIT_AUTHOR_DATE = "2026-01-01T10:14:00Z";
+  try { fs.writeFileSync(path.join(cwd, "late.txt"), "x"); git(cwd, "add", "late.txt"); git(cwd, "commit", "-qm", "late"); }
+  finally { delete process.env.GIT_COMMITTER_DATE; delete process.env.GIT_AUTHOR_DATE; }
+  fs.appendFileSync(transcript,
+    JSON.stringify({ type: "assistant", timestamp: "2026-01-01T10:07:40.000Z", message: { content: [{ type: "tool_use", id: "g2", name: "Bash", input: { command: "git commit -am late" } }] } }) + "\n" +
+    JSON.stringify({ type: "user", timestamp: "2026-01-01T10:15:00.000Z", message: { content: [{ type: "tool_result", tool_use_id: "g2", content: "ok", is_error: false }] } }) + "\n");
+  const { dir } = await claudeToCodex({ cwd, sessionPath: transcript, runTests: false, now: NOW });
+  assert.match(section(fs.readFileSync(path.join(dir, "HANDOFF.md"), "utf8"), "2. Done"), /committed by Claude Code: \w+ late/);
+});
+
+test("commits: a git commit before the current task does not confirm authorship", async () => {
+  const { cwd, transcript } = project();
+  process.env.GIT_COMMITTER_DATE = process.env.GIT_AUTHOR_DATE = "2026-01-01T10:06:30Z";
+  try { fs.writeFileSync(path.join(cwd, "in.txt"), "x"); git(cwd, "add", "in.txt"); git(cwd, "commit", "-qm", "inside"); }
+  finally { delete process.env.GIT_COMMITTER_DATE; delete process.env.GIT_AUTHOR_DATE; }
+  // a git commit while answering the monad question, before this task started at 10:05
+  const lines = fs.readFileSync(transcript, "utf8").split("\n");
+  lines.splice(3, 0, JSON.stringify({ type: "assistant", timestamp: "2026-01-01T10:00:06.000Z", message: { content: [{ type: "tool_use", id: "g0", name: "Bash", input: { command: "git commit -m old" } }] } }));
+  fs.writeFileSync(transcript, lines.join("\n"));
+  const { dir } = await claudeToCodex({ cwd, sessionPath: transcript, runTests: false, now: NOW });
+  assert.match(section(fs.readFileSync(path.join(dir, "HANDOFF.md"), "utf8"), "2. Done"), /author not confirmed\): \w+ inside/);
 });
 
 test("commits: only inside the task window, and authorship only with a git commit event", async () => {

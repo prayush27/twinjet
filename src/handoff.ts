@@ -98,7 +98,7 @@ export function fit(render: (level: number) => string, levels: number): string {
 }
 
 // ------------------------------------------------------------ sessions
-type Session = { user: [string, string][]; assistant: [string, string][]; events: ToolEvent[]; edited: string[]; todos: unknown[] | null; start?: string; id?: string };
+type Session = { user: [string, string][]; assistant: [string, string][]; events: ToolEvent[]; edited: string[]; todos: unknown[] | null; start?: string; end?: string; id?: string };
 
 const lit = (x: string) => { try { return JSON.parse(`"${x}"`) as string; } catch { return x; } };
 // The shell commands inside a Codex call: `shell` args, every cmd:"..." of an `exec` script, or a
@@ -111,10 +111,11 @@ export function codexCommands(body: string): string[] {
     if (Array.isArray(c) && c.length) return [String(c.length >= 3 && /sh$/.test(String(c[0])) ? c.at(-1) : c.join(" "))];
     if (typeof c === "string") return [c];
   } catch {}
-  const cmds = [...body.matchAll(/\bcmd"?\s*:\s*"((?:[^"\\]|\\.)*)"/g)].map((m) => lit(m[1]));
-  const list = body.match(/\[((?:\s*"(?:[^"\\]|\\.)*"\s*,?)+)\]\s*\.map\(/);
-  if (list) cmds.push(...[...list[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => lit(m[1])));
-  return cmds.length ? cmds : [body];
+  // [position in the script, command], so exit codes pair with commands in the order they ran
+  const found: [number, string][] = [...body.matchAll(/\bcmd"?\s*:\s*"((?:[^"\\]|\\.)*)"/g)].map((m) => [m.index, lit(m[1])]);
+  for (const list of body.matchAll(/\[((?:\s*"(?:[^"\\]|\\.)*"\s*,?)+)\]\s*\.map\(/g))
+    for (const m of list[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)) found.push([list.index + 1 + m.index, lit(m[1])]);
+  return found.length ? found.sort((x, y) => x[0] - y[0]).map(([, c]) => c) : [body];
 }
 // Real exit codes in a Codex call's output, in order. Quotes inside a command's own output are
 // escaped, so an unescaped "exit_code" key is Codex's, not the command's stdout.
@@ -156,7 +157,7 @@ function readSession(from: Engine, file: string | undefined, cwd: string): Sessi
   const edited: string[] = [];
   for (const e of events) if (typeof e.input.path === "string" && e.ok !== false)
     for (const f of e.input.path.split(", ").map((x) => rel(x, cwd))) { if (edited.includes(f)) edited.splice(edited.indexOf(f), 1); edited.push(f); }
-  return { user: c.user, assistant, events, edited, todos: null, start, id: c.id };
+  return { user: c.user, assistant, events, edited, todos: null, start, end: c.end, id: c.id };
 }
 
 // One section's body out of a previous HANDOFF.md.
@@ -192,12 +193,13 @@ export async function buildHandoff(opts: {
   const taskEvents = taskStart ? t.events.filter((e) => !e.when || e.when >= taskStart) : t.events;
   const inside = t.edited.filter((f) => !path.isAbsolute(f));
   const outside = t.edited.filter((f) => path.isAbsolute(f));
-  // Commits count only inside this task's window: from its start to a minute after the session's last event.
-  const lastAt = [...t.user, ...t.assistant].map(([w]) => w).concat(t.events.map((e) => e.when)).filter(Boolean).sort().at(-1);
-  const until = lastAt && !Number.isNaN(Date.parse(lastAt)) ? new Date(Date.parse(lastAt) + 60000).toISOString() : undefined;
+  // Commits count only inside this task's window: from its start to 5 minutes after the session's last line.
+  // Tool calls are timed when they start, so the session file's last line (a slow commit hook's result) counts too.
+  const lastAt = [...t.user, ...t.assistant].map(([w]) => w).concat(t.events.map((e) => e.when), t.end ?? "").filter(Boolean).sort().at(-1);
+  const until = lastAt && !Number.isNaN(Date.parse(lastAt)) ? new Date(Date.parse(lastAt) + 300000).toISOString() : undefined;
   const g = gitInfo(cwd, since !== undefined ? new Date(since).toISOString() : taskStart ?? t.start, until);
   // Authorship is claimed only when the session itself ran `git commit`.
-  const committed = t.events.some((e) => isCmd(e) && /\bgit\b[^\n;&|]*\bcommit\b/.test(String(e.input.command)));
+  const committed = taskEvents.some((e) => isCmd(e) && /\bgit\b[^\n;&|]*\bcommit\b/.test(String(e.input.command)));
   const tests = await runTests(cwd, opts.runTests);
   const ran = !!tests.cmd && !tests.skipped;
   const markers = findMarkers(cwd, g);
