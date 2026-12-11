@@ -16,5 +16,8 @@ export function loadConfig(): Config {
 export function setThreshold(n: number): void {
   if (!valid(n)) throw new RangeError("threshold must be a whole number from 90 to 99");
   ensureDirs();
-  fs.writeFileSync(paths().config, JSON.stringify({ ...loadConfig(), threshold: n }, null, 2) + "\n");
+  const file = paths().config;
+  const tmp = `${file}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify({ ...loadConfig(), threshold: n }, null, 2) + "\n");
+  fs.renameSync(tmp, file); // atomic: concurrent readers never see a partial file
 }

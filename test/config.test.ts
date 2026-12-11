@@ -23,3 +23,7 @@ test("setThreshold rejects out of range", () => {
 test("paths follow env", () => {
   assert.equal(paths().runs, path.join(process.env.TWINJET_HOME!, "runs"));
 });
+test("setThreshold leaves no temp file", () => {
+  setThreshold(96);
+  assert.deepEqual(fs.readdirSync(process.env.TWINJET_HOME!).filter((f) => f.includes(".tmp-")), []);
+});
