@@ -8,7 +8,9 @@ function rolloutFiles(dir: string): { f: string; m: number }[] {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const p = path.join(d, e.name);
       if (e.isDirectory()) walk(p);
-      else if (e.name.startsWith("rollout-") && e.name.endsWith(".jsonl")) out.push({ f: p, m: fs.statSync(p).mtimeMs });
+      else if (e.name.startsWith("rollout-") && e.name.endsWith(".jsonl")) {
+        try { out.push({ f: p, m: fs.statSync(p).mtimeMs }); } catch {} // vanished file: skip
+      }
     }
   };
   try { walk(dir); } catch {}
@@ -19,7 +21,9 @@ function rolloutFiles(dir: string): { f: string; m: number }[] {
 export function codexBudget(): { pct: number; resetsAt?: number } | undefined {
   for (const { f } of rolloutFiles(path.join(paths().codexHome, "sessions")).slice(0, 5)) {
     let found: { pct: number; resetsAt?: number } | undefined;
-    for (const line of fs.readFileSync(f, "utf8").split("\n")) {
+    let text: string;
+    try { text = fs.readFileSync(f, "utf8"); } catch { continue; }
+    for (const line of text.split("\n")) {
       if (!line.includes("token_count")) continue;
       try {
         const p = JSON.parse(line).payload;

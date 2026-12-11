@@ -14,10 +14,11 @@ export function readRun(sessionId: string): RunState | undefined {
 }
 
 const win = (w: any): Window | undefined =>
-  typeof w?.used_percentage === "number" ? { pct: w.used_percentage, resetsAt: w.resets_at } : undefined;
+  typeof w?.used_percentage === "number" && Number.isFinite(w.resets_at) ? { pct: w.used_percentage, resetsAt: w.resets_at } : undefined;
 
 function record(stdin: string): RunState {
-  const d = JSON.parse(stdin);
+  let d: any;
+  try { d = JSON.parse(stdin); } catch { throw new Error("invalid JSON on stdin"); } // never echo input into the log
   if (typeof d.session_id !== "string" || !d.session_id) throw new Error("no session_id");
   ensureDirs();
   const prev = readRun(d.session_id);

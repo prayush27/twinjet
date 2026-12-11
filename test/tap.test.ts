@@ -55,9 +55,16 @@ test("adds banner at threshold", async () => {
 });
 
 test("bad JSON still prints user status line", async () => {
-  const out = await runTap("not json", { TWINJET_USER_STATUSLINE: "printf hello" });
+  const out = await runTap("not json SECRETMARKER", { TWINJET_USER_STATUSLINE: "printf hello" });
   assert.equal(out, "hello");
-  assert.match(fs.readFileSync(path.join(process.env.TWINJET_HOME!, "errors.log"), "utf8"), / tap /);
+  const log = fs.readFileSync(path.join(process.env.TWINJET_HOME!, "errors.log"), "utf8");
+  assert.match(log, / tap /);
+  assert.ok(!log.includes("SECRETMARKER"));
+});
+
+test("no resets_at means no Invalid Date banner", async () => {
+  const out = await runTap(JSON.stringify({ session_id: "s9", rate_limits: { five_hour: { used_percentage: 96 } } }), {});
+  assert.ok(!out.includes("Invalid"));
 });
 
 const rollout = (day: string, name: string, lines: object[], mtime: number) => {
