@@ -15,17 +15,7 @@ Every switch needs a yes from you. Nothing happens unattended.
 
 ## Install and use
 
-```
-npx twinjet
-```
-
-or install it once:
-
-```
-npm i -g twinjet
-```
-
-Then type `twinjet` wherever you would type `claude`.
+Not on npm yet. From a clone: `npm install && npm run build && npm link`, then type `twinjet` where you'd type `claude`.
 
 ## Commands
 
@@ -36,7 +26,7 @@ Then type `twinjet` wherever you would type `claude`.
 | `twinjet handoff --preview` | Print the handoff for this folder without launching anything. Tests are not run. |
 | `twinjet handoff now` | Build the handoff now, run the tests, and print where it was written. |
 | `twinjet config threshold N` | Ask at N% used, from 90 to 99. The default is 95. |
-| `twinjet doctor` | Check that claude, codex, Node and git are available. |
+| `twinjet doctor` | Check claude, codex, node, git, skills and status line. |
 | `twinjet help` | Show the command list. |
 
 Any other arguments go straight to Claude, so `twinjet --model sonnet` works. `claude --help` shows Claude's own flags.
@@ -66,7 +56,7 @@ It has sections 0 to 8: what to check before editing (`git status`, the diff, th
 
 ## Status
 
-v0.1. Not yet on npm. The design notes are in [`docs/plan.md`](docs/plan.md), and the spike and smoke-test results are in [`docs/spike-results.md`](docs/spike-results.md).
+v0.1, not published to npm. The design notes are in [`docs/plan.md`](docs/plan.md), and the spike and smoke-test results are in [`docs/spike-results.md`](docs/spike-results.md).
 
 ## License
 

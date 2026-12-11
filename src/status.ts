@@ -48,7 +48,7 @@ export function status(): string {
     lines.push(parts.join("  "));
   }
   const cx = codexBudget();
-  lines.push(cx ? `Codex: ${Math.round(100 - cx.pct)}% left` : "Codex: unknown");
+  lines.push(cx ? `Codex: ${Math.min(100, Math.max(0, Math.round(100 - cx.pct)))}% left` : "Codex: unknown");
   lines.push(`Threshold: ${loadConfig().threshold}%`);
   return lines.join("\n") + "\n";
 }
@@ -59,9 +59,16 @@ export async function handoff(mode: string | undefined): Promise<number> {
     return 1;
   }
   const cwd = process.cwd();
-  const run = readRunsRecent(Infinity).find((r) => r.cwd === cwd);
+  const real = (d: string) => { try { return fs.realpathSync(d); } catch { return d; } };
+  const run = readRunsRecent(Infinity).find((r) => real(r.cwd) === real(cwd));
   if (!run) console.log("No Claude session recorded for this folder; using git and tests only.");
-  const { dir } = await buildForward({ cwd, transcriptPath: run?.transcriptPath, runTests: mode === "now" });
+  let dir: string;
+  try {
+    ({ dir } = await buildForward({ cwd, transcriptPath: run?.transcriptPath, runTests: mode === "now" }));
+  } catch (e) {
+    process.stderr.write(`twinjet: ${e instanceof Error ? e.message : e}\n`);
+    return 1;
+  }
   console.log(mode === "now" ? dir : fs.readFileSync(path.join(dir, "HANDOFF.md"), "utf8"));
   return 0;
 }
@@ -103,7 +110,7 @@ export function doctor(): number {
   for (const f of ["settings.json", "settings.local.json"]) {
     try {
       if (JSON.parse(fs.readFileSync(path.join(process.cwd(), ".claude", f), "utf8")).statusLine)
-        out("info", `.claude/${f} has a statusLine; Twinjet will wrap it`);
+        out("ok", "project status line found; Twinjet will wrap it");
     } catch {}
   }
   return failed ? 1 : 0;

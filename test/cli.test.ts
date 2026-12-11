@@ -7,8 +7,18 @@ import { spawnSync } from "node:child_process";
 
 const CLI = path.resolve(import.meta.dirname, "..", "src", "cli.ts");
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "tj-cli-"));
-const run = (args: string[], env: Record<string, string> = {}, cwd?: string) =>
-  spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", cwd, env: { ...process.env, TWINJET_HOME: tmp(), TWINJET_CODEX_HOME: tmp(), ...env } });
+// Hermetic: PATH holds only guard stubs for claude/codex, so a test can never start the real ones.
+const guard = tmp();
+for (const n of ["claude", "codex"]) fs.writeFileSync(path.join(guard, n), '#!/bin/sh\necho "HERMETIC VIOLATION" >&2\nexit 97\n', { mode: 0o755 });
+const SAFE = "/usr/bin:/bin";
+const run = (args: string[], env: Record<string, string> = {}, cwd?: string) => {
+  const r = spawnSync(process.execPath, [CLI, ...args], {
+    encoding: "utf8", cwd,
+    env: { ...process.env, PATH: `${guard}:${SAFE}`, TWINJET_HOME: tmp(), TWINJET_CLAUDE_HOME: tmp(), TWINJET_CODEX_HOME: tmp(), ...env },
+  });
+  if (!env.ALLOW_GUARD_HIT) assert.doesNotMatch(r.stderr, /HERMETIC VIOLATION/);
+  return r;
+};
 
 test("--help lists every command", () => {
   const r = run(["--help"]);
@@ -52,13 +62,13 @@ test("doctor reports checks and fails when claude is missing", () => {
   for (const n of ["codex", "git"]) {
     fs.writeFileSync(path.join(bin, n), "#!/bin/sh\necho 1.0.0\n", { mode: 0o755 });
   }
-  const r = run(["doctor"], { PATH: bin });
+  const r = run(["doctor"], { PATH: `${bin}:${SAFE}` });
   assert.equal(r.status, 1);
   assert.match(r.stdout, /^fail .*claude/m);
   assert.match(r.stdout, /^ok .*codex 1\.0\.0/m);
   assert.match(r.stdout, /^warn .*skills/m);
   fs.writeFileSync(path.join(bin, "claude"), "#!/bin/sh\necho 2.0.0\n", { mode: 0o755 });
-  assert.equal(run(["doctor"], { PATH: bin }).status, 0);
+  assert.equal(run(["doctor"], { PATH: `${bin}:${SAFE}` }).status, 0);
 });
 
 test("handoff --preview without a run builds from git only and prints HANDOFF.md", () => {
@@ -66,5 +76,15 @@ test("handoff --preview without a run builds from git only and prints HANDOFF.md
   const r = run(["handoff", "--preview"], {}, cwd);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /No Claude session recorded for this folder/);
-  assert.match(r.stdout, /HANDOFF|handoff/i);
+  assert.match(r.stdout, /## 0\. Before you edit anything/);
+});
+
+test("config threshold abc exits 1", () => {
+  assert.equal(run(["config", "threshold", "abc"]).status, 1);
+});
+
+test("help with other args goes to Claude, not Twinjet help", () => {
+  const r = run(["help", "--model", "x"], { ALLOW_GUARD_HIT: "1" });
+  assert.equal(r.status, 97);
+  assert.doesNotMatch(r.stdout, /two engines/);
 });

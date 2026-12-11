@@ -1,4 +1,4 @@
-import { test, beforeEach, afterEach } from "node:test";
+import { test, before, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -8,6 +8,10 @@ import { askYesNo } from "../src/ask.ts";
 import { decideAfterClaude, runTwinjet } from "../src/session.ts";
 
 const BIN = path.resolve(import.meta.dirname, "bin");
+// Hermetic PATH: fake claude/codex first, node symlinked in (they use env node), never the real claude/codex dirs.
+const NODE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tj-node-"));
+fs.symlinkSync(process.execPath, path.join(NODE_DIR, "node"));
+before(() => { for (const n of ["claude", "codex"]) fs.accessSync(path.join(BIN, n), fs.constants.X_OK); });
 const FIXTURE = path.resolve(import.meta.dirname, "fixtures", "claude-session.jsonl");
 
 // ------------------------------------------------------------ askYesNo
@@ -89,7 +93,7 @@ function terminal(answers: string[]) {
 }
 
 const env = (extra: Record<string, string>) => ({
-  ...process.env, PATH: `${BIN}:${process.env.PATH}`, FAKE_LOG: log, TWINJET_NO_NOTIFY: "1", ...extra,
+  ...process.env, PATH: `${BIN}:${NODE_DIR}:/usr/bin:/bin`, FAKE_LOG: log, TWINJET_NO_NOTIFY: "1", ...extra,
 });
 const calls = () => fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { cmd: string; argv: string[] });
 
