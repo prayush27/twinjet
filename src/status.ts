@@ -5,7 +5,7 @@ import { paths } from "./paths.ts";
 import { codexBudget } from "./usage.ts";
 import { loadConfig, setThreshold, toggleNeverHandoff } from "./config.ts";
 import { readRuns, real, resumeCommand, when } from "./util.ts";
-import { buildForward } from "./handoff.ts";
+import { buildHandoff } from "./handoff.ts";
 
 export const HELP = `Twinjet: two engines, zero downtime. Type twinjet where you'd type claude.
 
@@ -60,7 +60,7 @@ export async function handoff(mode: string | undefined): Promise<number> {
   if (!run) console.log("No Claude session recorded for this folder; using git and tests only.");
   let dir: string;
   try {
-    ({ dir } = await buildForward({ cwd, transcriptPath: run?.transcriptPath, runTests: mode === "now" }));
+    ({ dir } = await buildHandoff({ from: "claude", to: "codex", cwd, sessionPath: run?.transcriptPath, runTests: mode === "now" }));
   } catch (e) {
     process.stderr.write(`twinjet: ${e instanceof Error ? e.message : e}\n`);
     return 1;

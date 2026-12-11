@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { BACK_OPENING, real } from "./util.ts";
+import { isTwinjetPrompt, real } from "./util.ts";
 
 export type ToolEvent = { when: string; tool: string; input: Record<string, unknown>; ok: boolean | null; result: string };
 export type ClaudeSession = {
@@ -53,7 +53,7 @@ export function parseClaudeTranscript(file: string | undefined, cwd: string): Cl
       if (human) {
         const raw = typeof content === "string" ? content : Array.isArray(content) ? content.filter((b) => isObj(b) && b.type === "text").map((b) => b.text ?? "").join("\n") : "";
         const t = raw.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
-        if (t && !t.startsWith(BACK_OPENING)) s.user.push([when, t]); // Twinjet's own switch-back prompt is not the user
+        if (t && !isTwinjetPrompt(t)) s.user.push([when, t]); // Twinjet's own prompts are not the user
       }
     } else if (d.type === "assistant" && Array.isArray(content)) {
       for (const b of content) {

@@ -140,7 +140,7 @@ const SID = "11111111-2222-3333-4444-555555555555";
 const backMeta = (name: string, claudeSessionId: string, codexSessionId: string) => {
   const back = path.join(process.env.TWINJET_HOME!, "handoffs", name);
   fs.mkdirSync(back, { recursive: true });
-  fs.writeFileSync(path.join(back, "meta.json"), JSON.stringify({ direction: "back", cwd: process.cwd(), createdAt: new Date().toISOString(), claudeSessionId, codexSessionId }));
+  fs.writeFileSync(path.join(back, "meta.json"), JSON.stringify({ direction: "back", from: "codex", to: "claude", cwd: process.cwd(), createdAt: new Date().toISOString(), fromSessionId: codexSessionId, toSessionId: claudeSessionId }));
 };
 
 test("e2e: resumes this session's Codex; Codex exits before reset -> back pack, command, pending in status", async () => {
@@ -150,10 +150,10 @@ test("e2e: resumes this session's Codex; Codex exits before reset -> back pack, 
   assert.equal(code, 0);
   assert.deepEqual(calls()[1].argv.slice(0, 2), ["resume", "cx-1"]);
   assert.match(t.text(), /Building the handoff\.\.\.\n/);
-  const m = t.text().match(/Claude resets at .+\. To switch back then, run: twinjet --resume (\S+) "\$\(cat (\S+)\/claude-prompt\.txt\)"\n/);
+  const m = t.text().match(/Claude resets at .+\. To switch back then, run: twinjet --resume (\S+) "\$\(cat (\S+)\/prompt\.txt\)"\n/);
   assert.ok(m, t.text());
   assert.equal(m[1], SID);
-  assert.ok(fs.existsSync(path.join(m[2], "claude-prompt.txt")));
+  assert.ok(fs.existsSync(path.join(m[2], "prompt.txt")));
   assert.equal(JSON.parse(fs.readFileSync(path.join(m[2], "meta.json"), "utf8")).direction, "back");
   const pending = path.join(process.env.TWINJET_HOME!, "pending", `${SID}.json`);
   assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(pending, "utf8"))).sort(), ["backDir", "cwd", "resetsAt", "sessionId"]);
@@ -231,8 +231,8 @@ test("e2e: final build fails -> falls back to the checkpoint pack", async () => 
   const cp = path.join(handoffs, checkpointName());
   fs.mkdirSync(cp, { recursive: true });
   fs.writeFileSync(path.join(cp, "HANDOFF.md"), "# cp\n");
-  fs.writeFileSync(path.join(cp, "codex-prompt.txt"), "CHECKPOINT PROMPT");
-  fs.writeFileSync(path.join(cp, "meta.json"), JSON.stringify({ direction: "forward", cwd: process.cwd(), createdAt: new Date().toISOString() }));
+  fs.writeFileSync(path.join(cp, "prompt.txt"), "CHECKPOINT PROMPT");
+  fs.writeFileSync(path.join(cp, "meta.json"), JSON.stringify({ direction: "takeover", from: "claude", to: "codex", cwd: process.cwd(), createdAt: new Date().toISOString() }));
   fs.chmodSync(handoffs, 0o555); // a fresh pack cannot be created
   const t = terminal(["y"]);
   try {

@@ -2,10 +2,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { paths } from "./paths.ts";
 import type { RunState } from "./tap.ts";
+import { ENGINES, label, type Engine } from "./engines.ts";
 
-// Openings of Twinjet's own prompts, so parsers can tell them from messages the user typed.
-export const FORWARD_OPENING = "You are taking over a coding task from Claude Code";
-export const BACK_OPENING = "Your usage limit has reset. While you were out, Codex continued this task.";
+// Openings of Twinjet's own prompts; every prompt Twinjet writes starts with one of these.
+export const TAKEOVER = (from: Engine, _to: Engine) => `You are taking over a coding task from ${label(from)}, which hit its usage limit.`;
+export const BACK = (from: Engine) => `Your usage limit has reset. While you were out, ${label(from)} continued this task.`;
+// So parsers can tell Twinjet's prompts from messages the user typed.
+export function isTwinjetPrompt(text: string): boolean {
+  const t = text.trim();
+  return ENGINES.some((a) => t.startsWith(BACK(a)) || ENGINES.some((b) => t.startsWith(TAKEOVER(a, b))));
+}
 
 // "3:05 PM", or "3:05 PM, Friday" when it is not today.
 export function when(resetsAt: number): string {
@@ -45,6 +51,6 @@ export const safeName = (id: string) => id.replace(/[^\w.-]/g, "_");
 export const pendingFile = (sessionId: string) => path.join(paths().pending, `${safeName(sessionId)}.json`);
 
 export function resumeCommand(sessionId: string, backDir: string): string {
-  const f = path.join(backDir, "claude-prompt.txt");
+  const f = path.join(backDir, "prompt.txt");
   return `twinjet --resume ${sessionId} "$(cat ${/^[\w./-]+$/.test(f) ? f : "'" + f.replace(/'/g, "'\\''") + "'"})"`;
 }

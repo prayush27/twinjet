@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { askYesNo } from "./ask.ts";
 import { loadConfig } from "./config.ts";
 import { detectTestCommand } from "./evidence.ts";
-import { buildBack, buildForward } from "./handoff.ts";
+import { buildHandoff } from "./handoff.ts";
 import { ensureDirs, paths } from "./paths.ts";
 import { decideAfterClaude, findRunByLaunch } from "./tap.ts";
 import { codexBudget } from "./usage.ts";
@@ -34,8 +34,8 @@ function lastCodexSession(cwd: string, claudeSessionId: string): string | undefi
   for (const d of dirs) {
     try {
       const m = JSON.parse(fs.readFileSync(path.join(paths().handoffs, d, "meta.json"), "utf8"));
-      if (m.direction === "back" && m.cwd === cwd && m.claudeSessionId === claudeSessionId && typeof m.codexSessionId === "string" && m.codexSessionId && (!best || m.createdAt > best.at))
-        best = { id: m.codexSessionId, at: m.createdAt };
+      if (m.direction === "back" && m.from === "codex" && m.cwd === cwd && m.toSessionId === claudeSessionId && typeof m.fromSessionId === "string" && m.fromSessionId && (!best || m.createdAt > best.at))
+        best = { id: m.fromSessionId, at: m.createdAt };
     } catch {}
   }
   return best?.id;
@@ -119,7 +119,7 @@ export async function runTwinjet(
       const checkpoint = setInterval(() => {
         const r = findRunByLaunch(launchId);
         if (pending || Math.max(r?.fiveHour?.pct ?? 0, r?.sevenDay?.pct ?? 0) < threshold - 5) return;
-        pending = buildForward({ cwd, transcriptPath: r!.transcriptPath || undefined, runTests: false, outDir: checkpointDir })
+        pending = buildHandoff({ from: "claude", to: "codex", cwd, sessionPath: r!.transcriptPath || undefined, runTests: false, outDir: checkpointDir })
           .then(() => {}, (e) => logError("checkpoint", e))
           .finally(() => { pending = undefined; });
       }, io.checkpointMs ?? 180000);
@@ -140,12 +140,12 @@ export async function runTwinjet(
       say("Saying yes shares this repo with OpenAI (Codex).");
       if (!(await askYesNo("Continue in Codex? [y/n]", input, output))) return claude.code;
 
-      const hasCheckpoint = fs.existsSync(path.join(checkpointDir, "codex-prompt.txt"));
-      let fwd = await build(cwd, () => buildForward({ cwd, transcriptPath: state.transcriptPath || undefined, runTests: true }), hasCheckpoint ? "" : undefined);
+      const hasCheckpoint = fs.existsSync(path.join(checkpointDir, "prompt.txt"));
+      let fwd = await build(cwd, () => buildHandoff({ from: "claude", to: "codex", cwd, sessionPath: state.transcriptPath || undefined, runTests: true }), hasCheckpoint ? "" : undefined);
       if (!fwd) {
         try {
           const at = JSON.parse(fs.readFileSync(path.join(checkpointDir, "meta.json"), "utf8")).createdAt;
-          fwd = { dir: checkpointDir, prompt: fs.readFileSync(path.join(checkpointDir, "codex-prompt.txt"), "utf8") };
+          fwd = { dir: checkpointDir, prompt: fs.readFileSync(path.join(checkpointDir, "prompt.txt"), "utf8") };
           say(`Using a checkpoint from ${when(Date.parse(at) / 1000)}.`);
         } catch { return claude.code; }
       }
@@ -170,7 +170,7 @@ export async function runTwinjet(
         return 1;
       }
       const forwardDir = fwd.dir;
-      const back = () => build(cwd, () => buildBack({ cwd, forwardDir, claudeSessionId: state.sessionId, runTests: true }));
+      const back = () => build(cwd, () => buildHandoff({ from: "codex", to: "claude", cwd, previousDir: forwardDir, toSessionId: state.sessionId, runTests: true }));
       if (Date.now() < resetMs) {
         // Codex is done before Claude is back: write the switch-back now, run it later.
         const b = await back();

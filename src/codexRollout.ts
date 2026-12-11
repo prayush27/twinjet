@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { paths } from "./paths.ts";
-import { real } from "./util.ts";
+import { isTwinjetPrompt, real } from "./util.ts";
 import { rolloutFiles } from "./usage.ts";
 import type { Window } from "./tap.ts";
 
@@ -63,7 +63,7 @@ export function parseCodexRollout(file: string | undefined): CodexSession {
       if (typ === "message") {
         const t = textOf(p.content).trim();
         if (p.role === "assistant" && t) s.assistant.push([when, t]);
-        else if (p.role === "user" && t && !INJECTED.some((x) => t.startsWith(x))) s.user.push([when, t]);
+        else if (p.role === "user" && t && !INJECTED.some((x) => t.startsWith(x)) && !isTwinjetPrompt(t)) s.user.push([when, t]);
       } else if (typ === "custom_tool_call" || typ === "function_call" || typ === "local_shell_call") {
         const body = String(p.input ?? p.arguments ?? JSON.stringify(p.action ?? {}));
         const ev = { when, tool: String(p.name ?? typ), input: body, output: "" };
