@@ -16,13 +16,17 @@ export type CodexSession = {
 const textOf = (c: unknown): string =>
   typeof c === "string" ? c : Array.isArray(c) ? c.map((x) => (x && typeof x === "object" && typeof (x as any).text === "string" ? (x as any).text : "")).join("\n") : "";
 
+const INJECTED = ["<environment_context>", "<user_instructions>", "<INSTRUCTIONS>", "<user_shell_command>", "# AGENTS.md instructions"];
+
 export function findCodexSession(cwd: string, sinceMs: number): string | undefined {
   const real = (p: string) => { try { return fs.realpathSync(p); } catch { return p; } };
   const want = real(cwd);
   for (const { f, m } of rolloutFiles(path.join(paths().codexHome, "sessions"))) { // newest first
     if (m < sinceMs) continue;
     try {
-      const first = fs.readFileSync(f, "utf8").split("\n", 1)[0];
+      const fd = fs.openSync(f, "r");
+      let first: string;
+      try { const buf = Buffer.alloc(65536); first = buf.toString("utf8", 0, fs.readSync(fd, buf, 0, buf.length, 0)).split("\n", 1)[0]; } finally { fs.closeSync(fd); }
       const meta = JSON.parse(first)?.payload;
       if (typeof meta?.cwd === "string" && real(meta.cwd) === want) return f;
     } catch {}
@@ -47,7 +51,7 @@ export function parseCodexRollout(file: string | undefined): CodexSession {
       if (typ === "message") {
         const t = textOf(p.content).trim();
         if (p.role === "assistant" && t) s.assistant.push([when, t]);
-        else if (p.role === "user" && t && !t.startsWith("<environment_context>")) s.user.push([when, t]);
+        else if (p.role === "user" && t && !INJECTED.some((x) => t.startsWith(x))) s.user.push([when, t]);
       } else if (typ === "custom_tool_call" || typ === "function_call" || typ === "local_shell_call") {
         const body = String(p.input ?? p.arguments ?? JSON.stringify(p.action ?? {}));
         const ev = { when, tool: String(p.name ?? typ), input: body, output: "" };

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseClaudeTranscript, taskStartIndex } from "../src/claudeTranscript.ts";
+import { parseClaudeTranscript, taskStartIndex, rel } from "../src/claudeTranscript.ts";
 import { findCodexSession, parseCodexRollout } from "../src/codexRollout.ts";
 
 const FX = path.join(import.meta.dirname, "fixtures");
@@ -74,6 +74,7 @@ test("codex: parses patched, last, id, calls, messages", () => {
   assert.equal(s.last, "Greet is done.");
   assert.equal(s.id, UUID);
   assert.deepEqual(s.user.map((u) => u[1]), ["Finish the greet function"]);
+  assert.ok(!s.user.some((u) => u[1].includes("AGENTS.md")));
   assert.equal(s.assistant.length, 1);
   assert.equal(s.calls.length, 2);
   assert.equal(s.calls[0].output, "a.ts");
@@ -96,4 +97,18 @@ test("findCodexSession matches cwd, ignores others and stale files", () => {
 test("findCodexSession ignores a rollout for another cwd", () => {
   installRollout("/other/place");
   assert.equal(findCodexSession(CWD, 0), undefined);
+});
+
+test("claude: taskStartIndex ignores sibling dir /work/demo2", () => {
+  const f = path.join(tmp, "sib.jsonl");
+  const ev = (t: string, id: string, p: string) => JSON.stringify({ type: "assistant", timestamp: t, message: { content: [{ type: "tool_use", id, name: "Read", input: { file_path: p } }] } });
+  const um = (t: string, c: string) => JSON.stringify({ type: "user", turnOrigin: "human", timestamp: t, message: { content: c } });
+  fs.writeFileSync(f, [um("2026-01-01T00:00:00Z", "other"), ev("2026-01-01T00:00:01Z", "a", "/work/demo2/x"), um("2026-01-01T00:01:00Z", "real"), ev("2026-01-01T00:01:01Z", "b", "/work/demo/y")].join("\n"));
+  assert.equal(taskStartIndex(parseClaudeTranscript(f, CWD), CWD), 1);
+});
+
+test("rel: ..foo is inside, ../x is outside", () => {
+  assert.equal(rel("/work/demo/..foo", CWD), "..foo");
+  assert.equal(rel("/work/other/x", CWD), "/work/other/x");
+  assert.equal(rel("/work/demo", CWD), "");
 });

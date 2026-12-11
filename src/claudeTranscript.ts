@@ -15,9 +15,20 @@ export type ClaudeSession = {
 
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 
+// realpath of the nearest existing ancestor, so /tmp and /private/tmp compare equal even for files not on disk.
+function real(p: string): string {
+  const tail: string[] = [];
+  for (let cur = p; ; cur = path.dirname(cur)) {
+    try { return path.join(fs.realpathSync(cur), ...tail.reverse()); } catch {}
+    if (path.dirname(cur) === cur) return p;
+    tail.push(path.basename(cur));
+  }
+}
+
 export function rel(p: string, cwd: string): string {
-  const r = path.relative(cwd, p);
-  return r.startsWith("..") || path.isAbsolute(r) ? p : r;
+  if (!path.isAbsolute(p)) return p;
+  const r = path.relative(real(cwd), real(p));
+  return r === ".." || r.startsWith(".." + path.sep) || path.isAbsolute(r) ? p : r;
 }
 
 const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === "object" && !Array.isArray(x);
@@ -78,8 +89,13 @@ export function parseClaudeTranscript(file: string | undefined, cwd: string): Cl
 
 // Index in s.user of the last human message at or before the first event that touched cwd.
 export function taskStartIndex(s: ClaudeSession, cwd: string): number {
-  const tilde = cwd.replace(os.homedir(), "~");
-  const first = s.events.find((e) => { const b = JSON.stringify(e.input); return b.includes(cwd) || b.includes(tilde); });
+  const home = os.homedir();
+  const forms = [cwd];
+  if (cwd === home || cwd.startsWith(home + "/")) forms.push("~" + cwd.slice(home.length));
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // path boundary after cwd: /work/demo must not match /work/demo2
+  const re = new RegExp("(?:" + forms.map(esc).join("|") + ")(?=[/\\s\"'\\\\]|$)");
+  const first = s.events.find((e) => re.test(JSON.stringify(e.input)));
   if (!first) return 0;
   let idx = 0;
   s.user.forEach(([w], i) => { if (w && w <= first.when) idx = i; });

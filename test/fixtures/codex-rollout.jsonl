@@ -1,5 +1,6 @@
 {"timestamp": "2026-01-01T11:00:00.000Z", "type": "session_meta", "payload": {"id": "0000aaaa-0000-0000-0000-000000000001", "cwd": "/work/demo"}}
 {"timestamp": "2026-01-01T11:00:01.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<environment_context>x</environment_context>"}]}}
+{"timestamp": "2026-01-01T11:00:01.500Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "# AGENTS.md instructions for /work/demo\n\nbe nice"}]}}
 {"timestamp": "2026-01-01T11:00:02.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Finish the greet function"}]}}
 {"timestamp": "2026-01-01T11:00:03.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Looking."}]}}
 {"timestamp": "2026-01-01T11:00:04.000Z", "type": "response_item", "payload": {"type": "function_call", "name": "shell", "arguments": "{\"command\":[\"ls\"]}", "call_id": "c1"}}
