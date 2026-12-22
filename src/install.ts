@@ -19,7 +19,8 @@ export function rcFor(env: NodeJS.ProcessEnv): Rc | undefined {
   if (sh === "bash") return { file: path.join(home(env), process.platform === "darwin" ? ".bash_profile" : ".bashrc"), block: posix };
   if (sh === "fish") return { file: path.join(env.XDG_CONFIG_HOME || path.join(home(env), ".config"), "fish", "config.fish"), block: fish };
 }
-const read = (f: string) => { try { return fs.readFileSync(f, "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return ""; throw e; } };
+// latin1 keeps every byte as it was, whatever the file's encoding
+const read = (f: string) => { try { return fs.readFileSync(f, "latin1"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return ""; throw e; } };
 export const isInstalled = (rc: Rc) => BLOCK.test(read(rc.file));
 
 // Writes through a link (dotfiles repos link their rc files) and keeps the file's permissions.
@@ -30,7 +31,7 @@ function save(file: string, text: string): void {
   const tmp = `${target}.twinjet-${process.pid}`;
   let mode = 0o644;
   try { mode = fs.statSync(target).mode & 0o777; } catch {}
-  fs.writeFileSync(tmp, text, { mode });
+  fs.writeFileSync(tmp, text, { mode, encoding: "latin1" });
   fs.renameSync(tmp, target);
 }
 export function install(rc: Rc): void {

@@ -28,7 +28,7 @@ test("a long, cold conversation: shows its size and lets the user start fresh", 
   const w = world();
   await w.go("claude", [{ user: "Build", pct: 96, tokens: 180000 }, { user: "ok", exitAfter: 300 }], "y");
   const lf = path.join(process.env.TWINJET_HOME!, "projects"), file = path.join(lf, fs.readdirSync(lf)[0]);
-  const l = JSON.parse(fs.readFileSync(file, "utf8")); l.seen.claude.at -= 2 * 3600e3; fs.writeFileSync(file, JSON.stringify(l));
+  const l = JSON.parse(fs.readFileSync(file, "utf8")); l.home.at -= 2 * 3600e3; fs.writeFileSync(file, JSON.stringify(l));
   const r = await w.go("claude", [{ exitAfter: 0 }], "y2");
   assert.match(r.text, /re-reads about 180k tokens/);
   assert.ok(r.calls[0].argv.includes("--session-id"));

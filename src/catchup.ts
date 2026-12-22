@@ -7,7 +7,7 @@ import { codexSessionsIn, findCodexRolloutById, parseCodexRollout } from "./code
 import { other, type Engine } from "./engines.ts";
 import { allLedgers, readLedger, updateLedger, type Home, type Ledger, type Seen } from "./ledger.ts";
 import { paths } from "./paths.ts";
-import { claudeSessionsIn, claudeSlug, pastSessions, projectRoot, memoryNotes, workFolder } from "./project.ts";
+import { claudeSessionsIn, claudeSlug, pastSessions, projectRoot, memoryNotes, startCwd, workFolder } from "./project.ts";
 import { takeSnapshot } from "./snapshot.ts";
 import { readLaunch } from "./state.ts";
 import { real } from "./util.ts";
@@ -31,6 +31,7 @@ export function recordSeen(launchId: string): { root: string; seen: Seen } | und
   return noteSeen(s.engine, s.sessionId, s.cwd, s.transcriptPath, s.updatedAt);
 }
 export function noteSeen(e: Engine, sessionId: string, launchCwd: string, transcript: string | undefined, at = Date.now()): { root: string; seen: Seen } {
+  if (e === "claude" && transcript) launchCwd = startCwd(transcript) ?? launchCwd; // `claude --worktree` moves itself
   const root = projectRoot(e === "claude" ? workFolder(parseClaudeTranscript(transcript, launchCwd), launchCwd) : launchCwd);
   const seen: Seen = { sessionId, at, tree: takeSnapshot(root), launchCwd: real(launchCwd) };
   updateLedger(root, (l) => { if (!(l.seen[e] && l.seen[e].at > at)) l.seen[e] = seen; });
@@ -42,6 +43,7 @@ export type News = { kind: "first" | "news"; from: Engine; sessionPath?: string;
 // What `e` is missing about the project at root, or undefined when it is up to date.
 export function newsFor(e: Engine, root: string, l: Ledger = readLedger(root)): News | undefined {
   const o = other(e);
+  if (l.share[e] === false) return undefined;
   const mine = l.seen[e], theirs = l.seen[o];
   const native = newest(e, root), theirNative = newest(o, root);
   const theirLast = Math.max(theirs?.at ?? 0, theirNative?.m ?? 0);
@@ -66,5 +68,5 @@ export function newsFor(e: Engine, root: string, l: Ledger = readLedger(root)): 
 export function waitingHome(e: Engine, cwd: string): { root: string; home: Home; at: number } | undefined {
   const here = real(cwd), root = projectRoot(cwd);
   return allLedgers().filter((l) => l.home?.engine === e && (l.home.launchCwd === here || l.root === root) && sessionFile(e, l.home))
-    .map((l) => ({ root: l.root, home: l.home!, at: l.seen[e]?.at ?? 0 })).filter((x) => Date.now() - x.at < OLD).sort((a, b) => b.at - a.at)[0];
+    .map((l) => ({ root: l.root, home: l.home!, at: l.home!.at })).filter((x) => Date.now() - x.at < OLD).sort((a, b) => b.at - a.at)[0];
 }

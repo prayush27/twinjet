@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { redact } from "./redact.ts";
+import { NO_SECRETS } from "./snapshot.ts";
 
 const MAX_DIFF = 60_000;
 const MAX_TEST_OUT = 200_000;
@@ -26,7 +27,7 @@ export function gitInfo(cwd: string, sinceIso?: string, untilIso?: string): GitI
   const fmt = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
   // no commits yet: HEAD doesn't exist, so show what is staged
   const base = sh(["git", "rev-parse", "--verify", "-q", "HEAD"], cwd).code === 0 ? "HEAD" : "--cached";
-  let diff = redact(g("diff", ...fmt, base)); // before the cut: half a key no longer looks like one
+  let diff = redact(g("diff", ...fmt, base, ...NO_SECRETS)); // before the cut: half a key no longer looks like one
   if (diff.length > MAX_DIFF) diff = diff.slice(0, MAX_DIFF) + "\n[diff truncated]";
   const lines = (s: string) => s.split("\n").filter(Boolean);
   return {

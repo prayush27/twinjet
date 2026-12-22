@@ -8,13 +8,14 @@ import { newsFor, noteSeen, sessionFile, waitingHome, type News } from "./catchu
 import { parseClaudeTranscript } from "./claudeTranscript.ts";
 import { codexLimits } from "./codexRollout.ts";
 import { neverHere, loadConfig } from "./config.ts";
-import { cliPath, INSTALL, label, launchWiring, maker, other, passesThrough, type Engine } from "./engines.ts";
+import { cliPath, INSTALL, keptOptions, label, launchWiring, maker, other, passesThrough, type Engine } from "./engines.ts";
 import { detectTestCommand } from "./evidence.ts";
 import { buildHandoff } from "./handoff.ts";
 import { readLedger, updateLedger, type Home } from "./ledger.ts";
 import { ensureDirs, paths } from "./paths.ts";
 import { cleanUp } from "./clean.ts";
-import { projectRoot, workFolder } from "./project.ts";
+import { endsIdle } from "./idle.ts";
+import { projectRoot, startCwd, workFolder } from "./project.ts";
 import { askKey, readLaunch, updateLaunch, type Ask, type LaunchState } from "./state.ts";
 import { restoreTerminal, stopChild } from "./terminal.ts";
 import { rolloutFiles } from "./usage.ts";
@@ -68,14 +69,15 @@ export async function runEngine(first: Engine, argv: string[], io: Io = {}, star
   const plain = async () => (await run(first, argv, env, process.cwd())).code;
 
   // Leaves `from`, writes the handoff, and returns how to open `to`. undefined: nothing was switched.
-  const cross = async (from: Engine, s: { sessionId?: string; transcriptPath?: string; cwd: string; resetsAt?: number }, why: "limit" | "choice", back?: { home: Home; root: string }): Promise<Launch | undefined> => {
-    const to = other(from);
-    const work = back?.root ?? projectRoot(from === "claude" ? workFolder(parseClaudeTranscript(s.transcriptPath, s.cwd), s.cwd) : s.cwd);
+  const cross = async (from: Engine, s: { sessionId?: string; transcriptPath?: string; cwd: string; resetsAt?: number }, why: "limit" | "choice", o: { back?: { home: Home; root: string }; root?: string; live?: boolean } = {}): Promise<Launch | undefined> => {
+    const to = other(from), { back, live } = o;
+    const work = back?.root ?? o.root ?? projectRoot(from === "claude" ? workFolder(parseClaudeTranscript(s.transcriptPath, s.cwd), s.cwd) : s.cwd);
     const l = readLedger(work);
     const target = back ? { sessionId: back.home.sessionId, launchCwd: back.home.launchCwd } : l.seen[to];
     const targetFile = sessionFile(to, target);
+    const left = back ? back.home : l.seen[to]; // what `to` last saw, in the conversation it goes back to
     // Past the 1-hour cache, reopening a long conversation re-reads all of it out of the new limit.
-    const held = to === "claude" && back && targetFile && Date.now() - (l.seen[to]?.at ?? 0) > 3600_000 ? parseClaudeTranscript(targetFile, target!.launchCwd).tokens ?? 0 : 0;
+    const held = to === "claude" && back && targetFile && Date.now() - back.home.at > 3600_000 ? parseClaudeTranscript(targetFile, target!.launchCwd).tokens ?? 0 : 0;
     const fresh = held >= BIG && (await askFor(`Your old conversation is long: reopening it re-reads about ${Math.round(held / 1000)}k tokens of your new limit.\n  1  reopen it, with everything Claude remembers\n  2  start a new one from the written handoff (much cheaper)\nWhich one? [1/2]`, { 1: "1", 2: "2" }, "1", input, output)) === "2";
     const cmd = detectTestCommand(work);
     say(cmd ? `Writing the handoff (running ${cmd}, up to 1 min)...` : "Writing the handoff...");
@@ -83,14 +85,16 @@ export async function runEngine(first: Engine, argv: string[], io: Io = {}, star
       const h = await buildHandoff({
         from, to, cwd: work, sessionPath: s.transcriptPath, runTests: true, why, previousDir: back?.home.dir,
         toSessionId: targetFile ? target?.sessionId : undefined, toSessionPath: targetFile,
-        since: targetFile && l.seen[to] ? { at: l.seen[to].at, tree: l.seen[to].tree } : undefined,
+        since: targetFile && left ? { at: left.at, tree: left.tree } : undefined,
+        live,
         fresh, knowsProject: !fresh && !!targetFile && l.briefed[to] === target?.sessionId,
       });
-      if (s.sessionId) noteSeen(from, s.sessionId, s.cwd, s.transcriptPath); // after the tests, so files they wrote don't count as news
+      // After the tests, so files they wrote don't count as news. Not for an engine that stopped earlier: edits since then are news to it.
+      if (s.sessionId && live) noteSeen(from, s.sessionId, s.cwd, s.transcriptPath);
       updateLedger(work, (x) => {
-        x.share[to] = true;
+        x.share[to] ??= true;
         if (back) delete x.home;
-        else if (s.sessionId) x.home = { engine: from, sessionId: s.sessionId, launchCwd: real(s.cwd), resetsAt: s.resetsAt, dir: h.dir };
+        else if (s.sessionId) x.home = { engine: from, sessionId: s.sessionId, launchCwd: real(s.cwd), resetsAt: s.resetsAt, dir: h.dir, at: x.seen[from]?.at ?? Date.now(), tree: x.seen[from]?.tree };
       });
       const { rules, notes, sessions } = h.shared;
       say(`${label(to)} gets: what is done, tested, failing and next${rules ? `, ${rules} rules file${rules > 1 ? "s" : ""}` : ""}${notes ? `, ${notes} saved note${notes > 1 ? "s" : ""}` : ""}${sessions ? `, ${sessions} earlier session${sessions > 1 ? "s" : ""}` : ""}.`);
@@ -110,24 +114,23 @@ export async function runEngine(first: Engine, argv: string[], io: Io = {}, star
     if (!interactive) return base;
     if (!argv.length) {
       const w = waitingHome(e, cwd);
-      if (w && !neverHere(w.root)) {
+      if (w && !off(w.root, cwd)) {
         const o = other(e), t = readLedger(w.root).seen[o];
         const file = sessionFile(o, t);
         if (w.home.resetsAt && w.home.resetsAt * 1000 > Date.now()) say(`${label(e)}'s limit resets ${when(w.home.resetsAt)}.`);
         if (file && await askYesNo(`Go back to your ${label(e)} conversation about ${path.basename(w.root)} (left ${when(w.at / 1000)}), caught up on what ${label(o)} did? [y/n]`, input, output)) {
-          const b = await cross(o, { sessionId: t!.sessionId, transcriptPath: file, cwd: t!.launchCwd }, "choice", w);
+          const b = await cross(o, { sessionId: t!.sessionId, transcriptPath: file, cwd: t!.launchCwd }, "choice", { back: w });
           if (b) return b;
         } else updateLedger(w.root, (l) => { delete l.home; });
       }
     }
     const root = projectRoot(cwd);
-    if (neverHere(root)) return base;
+    if (off(root, cwd) || readLedger(root).share[e] === false) return base;
     const n: News | undefined = newsFor(e, root);
     const hasPrompt = e === "codex" && argv.length > 0; // Codex takes background only as its first message
     if (!n || hasPrompt) return base;
     const share = readLedger(root).share[e];
     const F = label(n.from), T = label(e);
-    if (share === false) return base;
     if (share === undefined) {
       say(n.kind === "first" ? `${T} is new to ${path.basename(root)}. ${F} knows it from ${n.sessions} session${n.sessions > 1 ? "s" : ""}${n.notes ? ` and ${n.notes} saved note${n.notes > 1 ? "s" : ""}` : ""}.`
         : `${F} worked on ${path.basename(root)} since ${T} last did.`);
@@ -153,21 +156,24 @@ export async function runEngine(first: Engine, argv: string[], io: Io = {}, star
       say(`Twinjet can't write to ${paths().home}; running ${label(first)} without it.`);
       return await plain();
     }
-    if (!start && (neverHere(projectRoot(process.cwd())) || env.TWINJET_LAUNCH_ID)) return await plain(); // the second case: started from inside another session
+    if (!start && (off(projectRoot(process.cwd()), process.cwd()) || env.TWINJET_LAUNCH_ID)) return await plain(); // the second case: started from inside another session
     try { cleanUp(); } catch (e) { logError("clean", e); }
     const { threshold } = loadConfig();
     const asked: string[] = [];
+    const { kept, dropped } = keptOptions(first, argv); // the user's own options come back with their conversation
 
+    const withOptions = (l: Launch | undefined): Launch | undefined => (l && l.engine === first ? { ...l, args: kept } : l);
     let next: Launch;
     if (start === "switch") {
       const root = projectRoot(process.cwd()), l = readLedger(root), from = other(first);
       const seen = l.seen[from], n = newsFor(first, root, l);
       const file = n?.sessionPath ?? sessionFile(from, seen);
+      if (off(root, process.cwd())) { say("Twinjet is turned off in this folder. To turn it on: twinjet config never-handoff"); return 1; }
       if (!onPath(first, env)) { say(`${label(first)} isn't installed. Install it: ${INSTALL[first]}`); return 1; }
       if (!file) { say(`No ${label(from)} session was found for this folder, so there is nothing to hand over.`); return 1; }
       if (!(await askYesNo(`Continue ${label(from)}'s work on ${path.basename(root)} in ${label(first)}? This shares it with ${maker(first)}. [y/n]`, input, output))) return 0;
       const c = await cross(from, { sessionId: seen && file.includes(seen.sessionId) ? seen.sessionId : undefined, transcriptPath: file, cwd: seen?.launchCwd ?? root }, "choice",
-        l.home?.engine === first && sessionFile(first, l.home) ? { home: l.home, root } : undefined);
+        { root, back: l.home?.engine === first && sessionFile(first, l.home) ? { home: l.home, root } : undefined });
       if (!c) return 1;
       next = c;
     } else next = await opening(first);
@@ -191,13 +197,15 @@ export async function runEngine(first: Engine, argv: string[], io: Io = {}, star
 
       let ask: Ask | undefined;
       const r = await run(engine, args, childEnv, cwd, (c) => {
-        let busy = false;
+        let busy = false, refused = 0;
         const timer = setInterval(async () => {
           if (busy) return;
           const s = readLaunch(launchId);
-          if (!s?.ask) return;
+          if (!s?.ask || s.busy || s.updatedAt === refused) return;
           busy = true;
-          if (ready(s, io.settleMs ?? 1500) && worthAsking(s, s.ask, engine, env)) { ask = s.ask; clearInterval(timer); await stopChild(c); }
+          if (!ready(s, io.settleMs ?? 1500)) {}
+          else if (!worthAsking(s, s.ask, engine, env)) refused = s.updatedAt; // look again after the next turn
+          else { ask = s.ask; clearInterval(timer); await stopChild(c); }
           busy = false;
         }, io.pollMs ?? 500);
         return () => clearInterval(timer);
@@ -205,11 +213,13 @@ export async function runEngine(first: Engine, argv: string[], io: Io = {}, star
       const s = readLaunch(launchId);
       const failedFast = !!r.error || (r.code !== 0 && r.ms < 3000 && !s?.turns);
       if (failedFast && next.resume && next.prompt) { // the old conversation is gone: open a new one instead
-        next = { ...next, resume: false, sessionId: undefined, args: [], cwd: next.root ?? cwd };
+        next = { ...next, resume: false, sessionId: undefined, cwd: next.root ?? cwd };
         continue;
       }
       if (failedFast && next.prompt) { say(`${label(engine)} could not start. Your handoff is at ${paths().handoffs}`); return r.code || 1; }
       if (s?.turns && s.sessionId && next.root) { const id = s.sessionId, root = next.root; updateLedger(root, (l) => { l.briefed[engine] = id; }); }
+      if (failedFast && next.resume) say(`Your ${label(engine)} conversation did not reopen. Try: ${engine === "claude" ? "claude --resume" : "codex resume"} ${sessionId}`);
+      const file = s?.transcriptPath;
       const here = { sessionId: s?.sessionId, transcriptPath: s?.transcriptPath ?? (s?.sessionId ? sessionFile(engine, { sessionId: s.sessionId, launchCwd: cwd }) : undefined), cwd };
 
       if (!ask) { // the user closed it
@@ -220,12 +230,14 @@ export async function runEngine(first: Engine, argv: string[], io: Io = {}, star
 
       restoreTerminal(output);
       await dropTyped(input);
-      const reopen: Launch = { engine, args: [], cwd, sessionId: here.sessionId, resume: true, home, root: next.root };
+      const again = engine === first ? kept : [];
+      if (engine === first && dropped.length) say(`If ${label(engine)} reopens, it will be without: ${dropped.join(" ")}`);
+      const reopen: Launch = { engine, args: again, cwd: (engine === "claude" && file && startCwd(file)) || cwd, sessionId: here.sessionId, resume: true, home, root: next.root };
       const to = other(engine);
       if (ask.kind === "back" && home) {
         asked.push(`back:${home.resetsAt}`);
         const root = next.root ?? projectRoot(cwd);
-        next = (await askYesNo(`${label(home.engine)}'s limit has reset. Switch back to it? [y/n]`, input, output)) ? (await cross(engine, here, "limit", { home, root })) ?? reopen : reopen;
+        next = (await askYesNo(`${label(home.engine)}'s limit has reset. Switch back to it? [y/n]`, input, output)) ? withOptions(await cross(engine, here, "limit", { back: { home, root }, live: true })) ?? reopen : reopen;
         continue;
       }
       if (ask.kind === "switch") {
@@ -237,7 +249,7 @@ export async function runEngine(first: Engine, argv: string[], io: Io = {}, star
       say(`Saying yes shares this project with ${maker(to)}.`);
       const goingHome = home && ask.kind === "manual";
       const yes = await askYesNo(`${goingHome ? "Go back" : "Continue"} in ${label(to)}? [y/n]`, input, output);
-      next = yes ? (await cross(engine, { ...here, resetsAt: ask.kind === "switch" ? ask.resetsAt : undefined }, ask.kind === "switch" ? "limit" : "choice", goingHome ? { home, root: next.root ?? projectRoot(cwd) } : undefined)) ?? reopen : reopen;
+      next = yes ? withOptions(await cross(engine, { ...here, resetsAt: ask.kind === "switch" ? ask.resetsAt : undefined }, ask.kind === "switch" ? "limit" : "choice", { live: true, back: goingHome ? { home, root: next.root ?? projectRoot(cwd) } : undefined })) ?? reopen : reopen;
     }
   } finally {
     process.removeListener("SIGINT", onInt);
@@ -246,20 +258,24 @@ export async function runEngine(first: Engine, argv: string[], io: Io = {}, star
   }
 }
 
+// "Never hand off" can be set on the project, or on just the folder the user is in.
+const off = (root: string, cwd: string) => neverHere(root) || neverHere(cwd);
+
 // Between replies only: the session file has been quiet for a moment, so no reply or queued message is running.
 function ready(s: LaunchState, settleMs: number): boolean {
   let m = 0;
   try { if (s.transcriptPath) m = fs.statSync(s.transcriptPath).mtimeMs; } catch {}
-  return Date.now() - Math.max(m, s.updatedAt) >= settleMs;
+  return Date.now() - Math.max(m, s.updatedAt) >= settleMs && endsIdle(s.engine, s.transcriptPath);
 }
 
 function worthAsking(s: LaunchState, a: Ask, e: Engine, env: NodeJS.ProcessEnv): boolean {
   if (!s.sessionId) return false;
+  const work = projectRoot(e === "claude" ? workFolder(parseClaudeTranscript(s.transcriptPath, s.cwd), s.cwd) : s.cwd);
+  if (off(work, s.cwd)) return false;
   if (a.kind === "manual") return onPath(other(e), env);
   const full = a.kind === "switch" && a.pct >= 100;
   if (s.background && !full) return false; // stopping the CLI would kill a running dev server
   if (!onPath(other(e), env)) return false;
   if (a.kind === "switch" && (budget(other(e))?.pct ?? 0) >= 99) return false; // both are out: nothing to offer
-  const work = projectRoot(e === "claude" ? workFolder(parseClaudeTranscript(s.transcriptPath, s.cwd), s.cwd) : s.cwd);
-  return !neverHere(work);
+  return true;
 }

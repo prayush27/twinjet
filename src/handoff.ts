@@ -4,12 +4,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { paths, ensureDirs } from "./paths.ts";
 import { redact } from "./redact.ts";
-import { parseClaudeTranscript, taskStartIndex, rel, type ToolEvent } from "./claudeTranscript.ts";
+import { onlyAbout, parseClaudeTranscript, taskStartIndex, rel, type ToolEvent } from "./claudeTranscript.ts";
 import { findCodexSession, parseCodexRollout, patchFiles } from "./codexRollout.ts";
 import { sh, gitInfo, runTests, findMarkers, projectFacts } from "./evidence.ts";
 import { usedSkills } from "./skills.ts";
 import { guards, projectBrief, rulesFor } from "./project.ts";
-import { changesBetween, takeSnapshot, type Changes } from "./snapshot.ts";
+import { changesBetween, isSecretFile, takeSnapshot, type Changes } from "./snapshot.ts";
 import { BACK, MARK, TAKEOVER, real, type Why } from "./util.ts";
 import { label, type Engine } from "./engines.ts";
 
@@ -42,6 +42,12 @@ function some(items: string[], n: number, more: string): string {
   return items.slice(0, n).join(", ") + (items.length > n ? `, and ${items.length - n} more (${more})` : "");
 }
 
+// Both engines often read and edit files with shell commands. Does this command name the file?
+function names(e: ToolEvent, file: string): boolean {
+  if (typeof e.input.command !== "string") return false;
+  const base = path.basename(file).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[\\s/"'=>:(])${base}($|[\\s"';:,)&|<>])`).test(e.input.command);
+}
 const isCmd = (ev: ToolEvent) => typeof ev.input.command === "string";
 function describe(ev: ToolEvent, cwd: string): string {
   const i = ev.input;
@@ -107,7 +113,7 @@ export function fit(render: (level: number) => string, levels: number): string {
 }
 
 // ------------------------------------------------------------ sessions
-type Session = { user: [string, string][]; assistant: [string, string][]; events: ToolEvent[]; edited: string[]; todos: unknown[] | null; start?: string; end?: string; id?: string; summary?: [string, string]; slug?: string };
+type Session = { user: [string, string][]; assistant: [string, string][]; events: ToolEvent[]; edited: string[]; todos: unknown[] | null; start?: string; end?: string; id?: string; summary?: [string, string]; slug?: string; partial?: boolean };
 
 const lit = (x: string) => { try { return JSON.parse(`"${x}"`) as string; } catch { return x; } };
 // The shell commands inside a Codex call: `shell` args, every cmd:"..." of an `exec` script, or a
@@ -145,17 +151,17 @@ export function codexOk(out: string): boolean | null {
 }
 
 // Redacts before anything is shortened: a key cut in half no longer looks like a key.
-function readSession(from: Engine, file: string | undefined, cwd: string): Session {
-  const s = readRaw(from, file, cwd);
+function readSession(from: Engine, file: string | undefined, cwd: string, live = false): Session {
+  const s = readRaw(from, file, cwd, live);
   const pairs = (l: [string, string][]) => l.map(([w, x]): [string, string] => [w, redact(x)]);
   return { ...s, user: pairs(s.user), assistant: pairs(s.assistant), summary: s.summary && pairs([s.summary])[0], events: s.events.map((e) => ({ ...e, result: redact(e.result),
     input: Object.fromEntries(Object.entries(e.input).map(([k, v]) => [k, typeof v === "string" && !/path$/.test(k) ? redact(v) : v])) })) };
 }
 
-function readRaw(from: Engine, file: string | undefined, cwd: string): Session {
+function readRaw(from: Engine, file: string | undefined, cwd: string, live = false): Session {
   if (from === "claude") {
-    const t = parseClaudeTranscript(file, cwd);
-    return { ...t, id: file ? path.basename(file, ".jsonl") : undefined };
+    const all = parseClaudeTranscript(file, cwd), t = onlyAbout(all, cwd, live);
+    return { ...t, partial: t !== all, id: file ? path.basename(file, ".jsonl") : undefined };
   }
   const c = parseCodexRollout(file);
   const assistant = c.assistant.slice();
@@ -207,6 +213,7 @@ export async function buildHandoff(opts: {
   runTests: boolean; now?: Date; outDir?: string;
   why?: Why;
   since?: { at: number; tree?: string }; // the last moment `to` saw this project
+  live?: boolean; // the user is in this session right now
   fresh?: boolean; // `to` starts a new conversation instead of reopening its old one
   toSessionPath?: string; // `to`'s own earlier session, to name the files it remembers wrongly now
   knowsProject?: boolean; // `to` already read the project brief in the session being resumed
@@ -224,7 +231,7 @@ export async function buildHandoff(opts: {
     try { since = fs.statSync(prevMd).mtimeMs; previous = fs.readFileSync(prevMd, "utf8"); } catch {}
   }
   const sessionPath = opts.sessionPath ?? (from === "codex" && since !== undefined ? findCodexSession(cwd, since - 120000) : undefined);
-  const t = readSession(from, sessionPath, cwd);
+  const t = readSession(from, sessionPath, cwd, opts.live);
   // The current task starts at the user message right before Claude first touched this project.
   const taskUsers = from === "claude" ? t.user.slice(taskStartIndex(t, cwd)) : t.user;
   const taskStart = taskUsers[0]?.[0];
@@ -276,6 +283,7 @@ export async function buildHandoff(opts: {
     const bodies: string[] = [];
     for (const u of g.untracked.slice(0, 30)) {
       try {
+        if (isSecretFile(u)) { bodies.push(`\n===== NEW FILE: ${u} (not copied: it may hold secrets) =====\n`); continue; }
         if (!fs.lstatSync(path.join(cwd, u)).isFile()) continue; // a link can point outside the project
         const buf = fs.readFileSync(path.join(cwd, u));
         if (buf.length < 60_000 && !buf.includes(0)) bodies.push(`\n===== NEW FILE: ${u} =====\n` + buf.toString("utf8"));
@@ -299,8 +307,8 @@ export async function buildHandoff(opts: {
   // 3 shortens the last message, 4 replaces the rules with a pointer.
   const rootDir = g.isRepo ? g.root : cwd;
   const theirs = new Set(t.edited.map((f) => real(path.resolve(cwd, f))));
-  const known = away ? knownFiles(to, opts.toSessionPath, cwd) : new Set<string>();
-  const stale = (away?.files ?? []).filter((c) => known.has(real(path.join(rootDir, c.file)))).map((c) => c.file);
+  const known = away ? knownFiles(to, opts.toSessionPath, cwd) : () => false;
+  const stale = (away?.files ?? []).filter((c) => known(real(path.join(rootDir, c.file)), c.file)).map((c) => c.file);
   const awaySection = (level: number): string[] => {
     const A = [`## While you were away (since ${clock(new Date(opts.since!.at))})\n`];
     const told = t.user.filter(([w]) => !w || Date.parse(w) >= opts.since!.at);
@@ -313,11 +321,15 @@ export async function buildHandoff(opts: {
     if (!away.files.length) return [...A, "- **[observed]** No files changed.\n"];
     const word: Record<string, string> = { A: "new", D: "deleted" };
     const show = (l: Changes["files"], n: number) => some(l.map((c) => `\`${c.file}\`${word[c.status] ? ` (${word[c.status]})` : ""}`), n, "see `details/00-while-you-were-away.diff`");
-    const by = away.files.filter((c) => theirs.has(real(path.join(rootDir, c.file)))), other = away.files.filter((c) => !by.includes(c));
+    const by = away.files.filter((c) => theirs.has(real(path.join(rootDir, c.file))));
+    const during = t.events.filter((e) => e.ok !== false && (!e.when || Date.parse(e.when) >= opts.since!.at));
+    const named = away.files.filter((c) => !by.includes(c) && during.some((e) => names(e, c.file)));
+    const other = away.files.filter((c) => !by.includes(c) && !named.includes(c));
     const n = level >= 2 ? 10 : 30;
     A.push("These are exactly the files that differ from when you last saw them. Edits you had not committed are not repeated here.\n");
     if (by.length) A.push(`- **[observed]** edited by ${F}: ${show(by, n)}`);
-    if (other.length) A.push(`- **[observed]** changed some other way (a command, or the user by hand): ${show(other, n)}`);
+    if (named.length) A.push(`- **[observed]** changed, and named in a command ${F} ran, so probably by ${F}: ${show(named, n)}`);
+    if (other.length) A.push(`- **[observed]** changed some other way (by the user, or by a command that didn't name the file): ${show(other, n)}`);
     if (stale.length) A.push(`- **What you remember of these files is out of date. Read them again before you edit them:** ${some(stale.map((f) => `\`${f}\``), n, "every file in the diff")}`);
     A.push("- The exact diff since you left: `details/00-while-you-were-away.diff`\n");
     return A;
@@ -458,7 +470,7 @@ export async function buildHandoff(opts: {
     L.push("| `details/07-rules.md` | project rules, full text |");
     L.push("| `details/08-project.md` | scripts, dependencies, file list |");
     if (opts.previousDir) L.push(`| \`${opts.previousDir}/HANDOFF.md\` | the previous handoff |`);
-    if (sessionPath) L.push(`| \`${sessionPath}\` | ${F}'s raw session file (JSON lines; grep it if you need something not above) |`);
+    if (sessionPath && !t.partial) L.push(`| \`${sessionPath}\` | ${F}'s raw session file (JSON lines; grep it if you need something not above) |`);
     L.push(`\n_${DATA_LINE}_`);
     return L.join("\n") + "\n";
   };
@@ -492,10 +504,11 @@ function awayChanges(cwd: string, before: string): Changes | undefined {
 }
 
 // Files `to` read or edited earlier: it will remember their old text.
-function knownFiles(to: Engine, file: string | undefined, cwd: string): Set<string> {
+function knownFiles(to: Engine, file: string | undefined, cwd: string): (abs: string, rel: string) => boolean {
   const out = new Set<string>();
-  if (!file) return out;
+  if (!file) return () => false;
+  const { events } = readRaw(to, file, cwd);
   if (to === "codex") for (const f of parseCodexRollout(file).patched) out.add(real(path.resolve(cwd, f)));
-  else for (const e of parseClaudeTranscript(file, cwd).events) { const p = e.input.file_path ?? e.input.notebook_path; if (typeof p === "string") out.add(real(path.resolve(e.cwd ?? cwd, p))); }
-  return out;
+  else for (const e of events) { const p = e.input.file_path ?? e.input.notebook_path; if (typeof p === "string") out.add(real(path.resolve(e.cwd ?? cwd, p))); }
+  return (abs, rel) => out.has(abs) || events.some((e) => names(e, rel));
 }

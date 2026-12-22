@@ -52,6 +52,10 @@ export async function runHook(engine: Engine, payload: string, env: NodeJS.Proce
       if (!env.TWINJET_CONTEXT || !["startup", "resume"].includes(d.source)) return "";
       return JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: fs.readFileSync(env.TWINJET_CONTEXT, "utf8").slice(0, 9500) } });
     }
+    if (engine === "claude" && d.hook_event_name === "UserPromptSubmit") { // a new turn: whatever was due waits for its end
+      updateLaunch(id, (s) => ({ ...s, busy: true, ask: s.ask?.kind === "manual" ? s.ask : undefined }), env);
+      return "";
+    }
     const cut = engine === "claude" && d.hook_event_name === "StopFailure" && d.error === "rate_limit" ? limitFromTranscript(d.transcript_path) : {};
     let turn: (s: LaunchState) => LaunchState;
     if (engine === "claude") {
@@ -80,9 +84,9 @@ export async function runHook(engine: Engine, payload: string, env: NodeJS.Proce
     updateLaunch(id, (s) => {
       // another engine's windows say nothing about this one: start this engine's windows fresh
       const base = s.engine === engine ? s : withClaudeUsage({ ...s, engine, fiveHour: undefined, sevenDay: undefined });
-      const n = { ...turn(base), cwd: s.cwd || env.TWINJET_CWD || "", turns: s.turns + 1 };
+      const n = { ...turn(base), cwd: s.cwd || env.TWINJET_CWD || "", turns: s.turns + 1, busy: false };
       const ask = dueQuestion(n, threshold, Date.now());
-      return ask ? { ...n, ask } : n;
+      return { ...n, ask: s.ask?.kind === "manual" ? s.ask : ask };
     }, env);
     // The logbook photo can take a moment in a big project, and the CLI is waiting for this hook.
     if (env.TWINJET_CLI) spawn(process.execPath, [env.TWINJET_CLI, "seen", id], { detached: true, stdio: "ignore", env }).on("error", (e) => logError("seen", e)).unref();

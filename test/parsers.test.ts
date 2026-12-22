@@ -122,3 +122,18 @@ test("findCodexSession finds a rollout whose session_meta line exceeds 100 KB", 
   fs.writeFileSync(p, lines.join("\n"));
   assert.equal(findCodexSession(CWD, 0), p);
 });
+
+test("one tool call logged twice is one event with its result", () => {
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "tj-dup-")), "s.jsonl");
+  const use = (command: string) => ({ type: "assistant", timestamp: "2026-01-01T00:00:00Z", message: { content: [{ type: "tool_use", id: "x", name: "Bash", input: { command } }] } });
+  fs.writeFileSync(f, [use("ls"), { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "x", content: "a" }] } }, use("cd /p && ls")].map((x) => JSON.stringify(x)).join("\n"));
+  const { events } = parseClaudeTranscript(f, "/p");
+  assert.deepEqual(events.map((e) => [e.input.command, e.ok, e.result]), [["cd /p && ls", true, "a"]]);
+});
+
+test("a compaction summary is Claude's, not the user's", () => {
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "tj-sum-")), "s.jsonl");
+  fs.writeFileSync(f, JSON.stringify({ type: "user", turnOrigin: "human", isCompactSummary: true, timestamp: "t", message: { content: "This session is being continued" } }));
+  const s = parseClaudeTranscript(f, "/p");
+  assert.deepEqual([s.user, s.summary], [[], ["t", "This session is being continued"]]);
+});

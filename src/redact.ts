@@ -11,6 +11,7 @@ const PATTERNS: [RegExp, string][] = [
   [/\b(bearer)\s+[A-Za-z0-9._\-~+/]{16,}=*/gi, "$1 [REDACTED]"],
   // KEY=value where the name looks secret; value >= 6 chars so TOKEN_LIMIT=4 survives
   [/\b([A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|PWD|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH)[A-Z0-9_]*)(["']?\s*[=:]\s*)(['"]?)(?!\[REDACTED|Bearer\b|\d+\b)[^\s'"]{6,}\3/gi, "$1$2$3[REDACTED]$3"],
+  [/\b((?:[A-Z0-9]+_)*(?:PASS|CREDENTIALS?|DSN))(\s*[=:]\s*)(['"]?)(?!\[REDACTED)[^\s'"]{6,}\3/g, "$1$2$3[REDACTED]$3"],
   // passwords typed inside commands
   [/(--(?:password|passwd|token|api-key|secret)[ =])(?!\[REDACTED)(\S{4,})/gi, "$1[REDACTED]"],
   [/\b((?:mysql|mysqldump|mariadb)\b[^\n]*?\s-p)(?!\s)(\S{3,})/gi, "$1[REDACTED]"],

@@ -7,7 +7,7 @@ import { projectKey } from "./snapshot.ts";
 import { real } from "./util.ts";
 
 export type Seen = { sessionId: string; at: number; tree?: string; launchCwd: string };
-export type Home = { engine: Engine; sessionId: string; launchCwd: string; resetsAt?: number; dir: string };
+export type Home = { engine: Engine; sessionId: string; launchCwd: string; resetsAt?: number; dir: string; at: number; tree?: string };
 export type Ledger = {
   root: string;
   seen: Partial<Record<Engine, Seen>>;

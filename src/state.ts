@@ -26,6 +26,7 @@ export type LaunchState = {
   asked: string[];
   ask?: Ask;
   home?: { resetsAt: number }; // when the engine the user came from is usable again
+  busy?: boolean; // a prompt was sent and its reply has not ended
   background?: number; // tasks still running: stopping the CLI would kill them
   updatedAt: number;
 };

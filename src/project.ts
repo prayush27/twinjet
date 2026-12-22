@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseClaudeTranscript, taskStartIndex, touches, type ClaudeSession } from "./claudeTranscript.ts";
+import { onlyAbout, parseClaudeTranscript, touches, type ClaudeSession } from "./claudeTranscript.ts";
 import { codexSessionsIn, parseCodexRollout } from "./codexRollout.ts";
 import { label, type Engine } from "./engines.ts";
 import { sh } from "./evidence.ts";
@@ -121,13 +121,13 @@ function missingFiles(text: string, root: string): string[] {
   return [...named].filter((f) => !fs.existsSync(path.join(root, f))).slice(0, 5);
 }
 
-// Sentences where the user set a rule or picked an option.
-const CHOICE = /\b(don'?t|do not|never|always|must|instead of|rather than|we decided|i decided|let'?s (?:go with|use|keep|not)|keep it|stick with|no need (?:to|for)|not use|i (?:want|prefer)|make sure)\b/i;
+// Sentences where the user set a rule or picked an option. Never permissions: a yes given to one AI is not a yes for the other.
+const CHOICE = /\b(don'?t|do not|never|always|must|instead of|rather than|we decided|i decided|let'?s (?:go with|use|keep|not)|keep it|stick with|no need (?:to|for)|not use|i prefer|make sure)\b/i;
 export function decisions(said: [string, string][]): [string, string][] {
   const out = new Map<string, string>();
   for (const [w, t] of said) for (const x of redact(t).split(/(?<=[.!?])\s+|\n+/)) {
     const s = flat(x);
-    if (s.length >= 15 && s.length <= 240 && !s.endsWith("?") && CHOICE.test(s)) { out.delete(s); out.set(s, w); }
+    if (s.length >= 15 && s.length <= 240 && !s.endsWith("?") && CHOICE.test(s) && !/permission|approv|\bask(?:ing)? me\b/i.test(s)) { out.delete(s); out.set(s, w); }
   }
   return [...out].slice(-12).map(([s, w]) => [w, s]);
 }
@@ -135,11 +135,26 @@ export function decisions(said: [string, string][]): [string, string][] {
 // ------------------------------------------------------------ past sessions
 export type Past = { id: string; when: string; title: string; asked: string; ended: string; edits: number; summary?: string; said?: [string, string][] };
 
+// The folder a Claude session was started in, from the top of its file.
+export function startCwd(file: string): string | undefined {
+  try {
+    const fd = fs.openSync(file, "r");
+    try {
+      const buf = Buffer.alloc(65536), n = fs.readSync(fd, buf, 0, buf.length, 0);
+      const m = buf.toString("utf8", 0, n).match(/"cwd":("(?:[^"\\]|\\.)*")/);
+      return m ? JSON.parse(m[1]) : undefined;
+    } finally { fs.closeSync(fd); }
+  } catch { return undefined; }
+}
+
 export function claudeSessionsIn(cwd: string): { f: string; m: number }[] {
   const dir = path.join(paths().claudeHome, "projects", claudeSlug(real(cwd)));
   let names: string[] = [];
   try { names = fs.readdirSync(dir).filter((n) => n.endsWith(".jsonl")); } catch {}
-  return names.flatMap((n) => { try { const st = fs.statSync(path.join(dir, n)); return st.size ? [{ f: path.join(dir, n), m: st.mtimeMs }] : []; } catch { return []; } }).sort((a, b) => b.m - a.m);
+  const want = real(cwd);
+  // two folders can share one name here (my-app and my/app), so the session itself must agree
+  const mine = (f: string) => { const c = startCwd(f); return c === undefined || real(c) === want; };
+  return names.flatMap((n) => { try { const st = fs.statSync(path.join(dir, n)); return st.size && mine(path.join(dir, n)) ? [{ f: path.join(dir, n), m: st.mtimeMs }] : []; } catch { return []; } }).sort((a, b) => b.m - a.m);
 }
 
 // The folders above a project, up to and including home. Empty for projects outside home.
@@ -166,8 +181,10 @@ function fromAbove(cwd: string, skipId: string | undefined, room: number): Past[
     const edits = s.edited.filter((x) => !path.isAbsolute(x));
     const last = s.events.filter(about).at(-1);
     if (!s.user.length || !last || !edits.length) continue; // only looked at it
-    const asked = redact(flat(s.user[taskStartIndex(s, cwd)][1]));
-    const ended = s.assistant.find(([w]) => w >= last.when)?.[1] ?? "";
+    const part = onlyAbout(s, cwd);
+    if (!part.user.length) continue;
+    const asked = redact(flat(part.user[0][1]));
+    const ended = part.assistant.at(-1)?.[1] ?? "";
     out.push({ id: path.basename(f, ".jsonl"), when: last.when, title: clip(asked, 80), asked, ended: redact(flat(ended)), edits: edits.length });
   }
   return out;
@@ -177,6 +194,7 @@ function fromAbove(cwd: string, skipId: string | undefined, room: number): Past[
 export function workFolder(s: Pick<ClaudeSession, "events">, cwd: string): string {
   if (gitRoots(cwd)) return cwd;
   const score = new Map<string, number>(), cache = new Map<string, string | undefined>();
+  const home = real(os.homedir()), here = real(cwd);
   const top = (dir: string) => {
     for (let d = dir; ; d = path.dirname(d)) {
       if (cache.has(d)) return cache.get(d);
@@ -189,7 +207,9 @@ export function workFolder(s: Pick<ClaudeSession, "events">, cwd: string): strin
     const cd = typeof e.input.command === "string" ? e.input.command.match(/\bcd\s+(~?\/[^\s;&|"']+|"[^"]+"|'[^']+')/)?.[1]?.replace(/["']/g, "").replace(/^~/, os.homedir()) : undefined;
     const dir = typeof p === "string" && path.isAbsolute(p) ? path.dirname(p) : cd ?? e.cwd;
     const r = dir && top(real(dir));
-    if (r && r !== real(os.homedir())) score.set(r, (score.get(r) ?? 0) + (1 + i / 10) * (typeof p === "string" && e.tool !== "Read" ? 4 : 1));
+    // loose files in the folder Claude was started in count for that folder; in ~ only real file edits do
+    if (!r && dir && here !== home && inside(real(dir), here)) score.set(cwd, (score.get(cwd) ?? 0) + (1 + i / 10) * (typeof p === "string" && e.tool !== "Read" ? 4 : 1));
+    if (r && r !== home) score.set(r, (score.get(r) ?? 0) + (1 + i / 10) * (typeof p === "string" && e.tool !== "Read" ? 4 : 1));
   });
   return [...score].sort((a, b) => b[1] - a[1])[0]?.[0] ?? cwd;
 }

@@ -15,6 +15,7 @@ export type ClaudeSession = {
   summary?: [string, string]; // Claude's own summary from the last time the conversation was compacted
   recap?: [string, string]; // Claude's latest "while you were away" note
   title?: string;
+  cwd?: string; // where the session was started
   tokens?: number; // how much the conversation holds, from its latest reply
   slug?: string; // names the plan file
 };
@@ -35,6 +36,7 @@ export function parseClaudeTranscript(file: string | undefined, cwd: string): Cl
   let text: string;
   try { text = fs.readFileSync(file, "utf8"); } catch { return s; }
   const pending = new Map<string, ToolEvent>();
+  const calls = new Map<string, ToolEvent>();
   let named = false; // a title the user typed beats the automatic one
   for (const line of text.split("\n")) {
     let d: any;
@@ -42,6 +44,7 @@ export function parseClaudeTranscript(file: string | undefined, cwd: string): Cl
     if (!isObj(d) || d.isSidechain) continue; // subagent internals; the main thread has their results
     const when: string = typeof d.timestamp === "string" ? d.timestamp : "";
     if (when) { s.start ??= when; s.end = when; }
+    if (typeof d.cwd === "string") s.cwd ??= d.cwd;
     if (typeof d.slug === "string") s.slug = d.slug;
     if (d.type === "custom-title" && typeof d.customTitle === "string") { s.title = d.customTitle; named = true; }
     if (d.type === "ai-title" && typeof d.aiTitle === "string" && !named) s.title = d.aiTitle;
@@ -79,9 +82,11 @@ export function parseClaudeTranscript(file: string | undefined, cwd: string): Cl
         if (b.type === "text" && typeof b.text === "string" && b.text.trim()) s.assistant.push([when, b.text.trim()]);
         else if (b.type === "tool_use") {
           const name = String(b.name ?? ""), input = isObj(b.input) ? b.input : {};
+          const again = typeof b.id === "string" ? calls.get(b.id) : undefined;
+          if (again) { again.input = input; continue; } // Claude can log one call twice, the second time as it really ran
           const ev: ToolEvent = { when, tool: name, input, ok: null, result: "", ...(typeof d.cwd === "string" ? { cwd: d.cwd } : {}) };
           s.events.push(ev);
-          if (typeof b.id === "string") pending.set(b.id, ev);
+          if (typeof b.id === "string") { pending.set(b.id, ev); calls.set(b.id, ev); }
           if (name === "TodoWrite" && Array.isArray(input.todos)) s.todos = input.todos;
         }
       }
@@ -98,6 +103,28 @@ export function parseClaudeTranscript(file: string | undefined, cwd: string): Cl
   }
   s.edited = [...last];
   return s;
+}
+
+// A session started outside the project (say, in ~) can cover several projects. Keeps only the exchanges that
+// worked on this one: a message, the reply, and the tool calls that touched it. `live`: the user is switching right
+// now, so what they said last belongs to it too.
+export function onlyAbout(s: ClaudeSession, cwd: string, live = false): ClaudeSession {
+  const root = real(cwd);
+  if (!s.cwd || (real(s.cwd) + path.sep).startsWith(root + path.sep)) return s;
+  const about = touches(cwd);
+  const starts = s.user.map(([w]) => w);
+  const slot = (w: string) => { let i = -1; for (let k = 0; k < starts.length && starts[k] <= w; k++) i = k; return i; };
+  const used = new Map<number, boolean>(); // exchange -> did its tool calls touch the project
+  for (const e of s.events) { const i = slot(e.when); used.set(i, (used.get(i) ?? false) || about(e)); }
+  const keep = (i: number): boolean => {
+    if (used.has(i)) return used.get(i)!;
+    let before = i - 1, after = i + 1; // only talk: keep it when the work on both sides is about this project
+    while (before >= 0 && !used.has(before)) before--;
+    while (after < starts.length && !used.has(after)) after++;
+    return used.get(before) === true && (after < starts.length ? used.get(after) === true : live);
+  };
+  return { ...s, user: s.user.filter((_, i) => keep(i)), assistant: s.assistant.filter(([w]) => keep(slot(w))), events: s.events.filter((e) => keep(slot(e.when)) && about(e)),
+    edited: s.edited.filter((f) => !path.isAbsolute(f)), todos: null, summary: undefined, recap: undefined, title: undefined, slug: undefined };
 }
 
 // Index in s.user of the last human message at or before the first event that touched cwd.

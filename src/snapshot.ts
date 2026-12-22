@@ -9,6 +9,10 @@ import { ensureDirs, paths } from "./paths.ts";
 import { logError, real } from "./util.ts";
 
 const SECRET_FILES = [".env", ".env.*", "!.env.example", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*", ".npmrc", ".netrc", "credentials.json"];
+const GLOBS = SECRET_FILES.filter((f) => !f.startsWith("!"));
+export const isSecretFile = (f: string) => { const b = path.basename(f); return b !== ".env.example" && GLOBS.some((g) => new RegExp("^" + g.replace(/\./g, "\\.").replace(/\*/g, ".*") + "$").test(b)); };
+// Everything in the repo except files that usually hold secrets, even when they are tracked.
+export const NO_SECRETS = ["--", ":(top)", ...GLOBS.map((g) => `:(top,exclude,glob)**/${g}`)];
 const HEAVY = ["node_modules/", ".venv/", "venv/", "__pycache__/", ".next/", "target/", "dist/", "build/", ".DS_Store"];
 const BIG_FILE = 5 * 1024 * 1024;
 const MAX_UNTRACKED = 5000;
@@ -85,8 +89,8 @@ export function changesBetween(cwd: string, before: string, after: string): Chan
     const parts = names.split("\0").filter(Boolean);
     const files: Change[] = [];
     for (let i = 0; i + 1 < parts.length; i += 2) files.push({ status: parts[i], file: parts[i + 1] });
-    const stat = git(s.root, [...base, "--stat", before, after], s.env) ?? "";
-    let diff = git(s.root, [...base, before, after], s.env) ?? "";
+    const stat = git(s.root, [...base, "--stat", before, after, ...NO_SECRETS], s.env) ?? "";
+    let diff = git(s.root, [...base, before, after, ...NO_SECRETS], s.env) ?? "";
     if (diff.length > MAX_DIFF) diff = diff.slice(0, MAX_DIFF) + "\n[diff truncated]";
     return { files, stat: stat.trimEnd(), diff };
   } catch (e) {

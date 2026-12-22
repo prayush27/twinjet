@@ -13,17 +13,42 @@ export const INSTALL: Record<Engine, string> = { claude: "npm i -g @anthropic-ai
 // These don't open a normal conversation in this tab, so Twinjet stays out of the way.
 const PASS: Record<Engine, { flags: Set<string>; commands: Set<string> }> = {
   claude: {
-    flags: new Set(["-p", "--print", "-h", "--help", "-v", "--version", "--bg", "--background", "--bare", "--cloud", "--settings"]),
-    commands: new Set(["agents", "attach", "auth", "config", "daemon", "doctor", "import", "install", "kill", "logs", "mcp", "plugin", "plugins", "respawn", "rm", "setup-token", "stop", "ultrareview", "update", "upgrade"]),
+    flags: new Set(["-p", "--print", "-h", "--help", "-v", "--version", "--bg", "--background", "--bare", "--cloud", "--teleport", "--settings"]),
+    commands: new Set(["agents", "attach", "auth", "config", "daemon", "doctor", "import", "install", "kill", "logs", "mcp", "plugin", "plugins", "remote-control", "respawn", "rm", "setup-token", "stop", "ultrareview", "update", "upgrade"]),
   },
   codex: {
     flags: new Set(["-h", "--help", "-V", "--version", "--remote"]),
-    commands: new Set(["agents", "exec", "e", "review", "login", "logout", "mcp", "plugin", "app-server", "remote-control", "app", "completion", "update", "doctor", "sandbox", "debug", "queue", "archive", "delete", "migrate-rollouts", "migrate-nfs-db", "unarchive", "fork", "exec-server", "features", "cloud", "apply", "help"]),
+    commands: new Set(["agents", "exec", "e", "review", "login", "logout", "mcp", "mcp-server", "plugin", "app-server", "remote-control", "app", "completion", "update", "doctor", "sandbox", "debug", "queue", "archive", "delete", "migrate-rollouts", "migrate-nfs-db", "unarchive", "fork", "exec-server", "features", "cloud", "apply", "help"]),
   },
 };
 export function passesThrough(e: Engine, argv: string[]): boolean {
   const end = argv.indexOf("--");
   return PASS[e].commands.has(argv[0]) || (end < 0 ? argv : argv.slice(0, end)).some((a) => PASS[e].flags.has(a.split("=")[0]));
+}
+
+// The options worth keeping when the same conversation reopens. [takes a value, takes none]
+const KEEP: Record<Engine, [Set<string>, Set<string>]> = {
+  claude: [new Set(["--model", "--permission-mode", "--add-dir", "--append-system-prompt", "--append-system-prompt-file", "--system-prompt", "--system-prompt-file", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--tools", "--mcp-config", "--agent", "--agents", "--effort", "--fallback-model", "--plugin-dir", "--setting-sources", "--betas"]),
+    new Set(["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--strict-mcp-config", "--ide", "--chrome", "--no-chrome", "--verbose", "--disable-slash-commands"])],
+  codex: [new Set(["-m", "--model", "-c", "--config", "-s", "--sandbox", "-a", "--ask-for-approval", "-p", "--profile", "--enable", "--disable", "--add-dir", "--local-provider"]),
+    new Set(["--oss", "--search", "--full-auto", "--no-alt-screen", "--dangerously-bypass-approvals-and-sandbox", "--strict-config"])],
+};
+const MANY = new Set(["--add-dir", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--tools", "--mcp-config", "--betas"]);
+export function keptOptions(e: Engine, argv: string[]): { kept: string[]; dropped: string[] } {
+  const [valued, plain] = KEEP[e], gone = new Set(["-r", "--resume", "-c", "--continue", "--session-id", "--from-pr", "--fork-session", "--last", "-n", "--name", "-w", "--worktree"]);
+  const kept: string[] = [], dropped: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i], name = a.split("=")[0];
+    if (a === "--") break; // only the prompt follows
+    if (plain.has(a) || (valued.has(name) && a.includes("="))) kept.push(a);
+    else if (valued.has(a)) {
+      kept.push(a);
+      if (i + 1 < argv.length) kept.push(argv[++i]);
+      // a list option also takes the words after it, exactly as the CLI itself reads them
+      while (e === "claude" && MANY.has(a) && i + 1 < argv.length && !argv[i + 1].startsWith("-")) kept.push(argv[++i]);
+    } else if (a.startsWith("-") && !gone.has(name)) dropped.push(name);
+  }
+  return { kept, dropped };
 }
 
 export const cliPath = () => fileURLToPath(new URL(`./cli${path.extname(fileURLToPath(import.meta.url))}`, import.meta.url));
@@ -57,7 +82,7 @@ export function launchWiring(e: Engine, cwd: string): { args: string[]; env: Rec
   if (e === "claude") {
     const user = userStatusLine(cwd);
     const hook = [{ hooks: [{ type: "command", command: self("hook", "claude"), timeout: 10 }] }];
-    const settings = { statusLine: { type: "command", command: self("tap"), padding: user?.padding ?? 0 }, hooks: { SessionStart: hook, Stop: hook, StopFailure: hook } };
+    const settings = { statusLine: { type: "command", command: self("tap"), padding: user?.padding ?? 0 }, hooks: { SessionStart: hook, UserPromptSubmit: hook, Stop: hook, StopFailure: hook } };
     return { args: ["--settings", JSON.stringify(settings)], env: user ? { TWINJET_USER_STATUSLINE: user.command } : {} };
   }
   const theirs = userNotify();
