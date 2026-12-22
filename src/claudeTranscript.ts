@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { isTwinjetPrompt, real } from "./util.ts";
 
-export type ToolEvent = { when: string; tool: string; input: Record<string, unknown>; ok: boolean | null; result: string };
+export type ToolEvent = { when: string; tool: string; input: Record<string, unknown>; ok: boolean | null; result: string; cwd?: string };
 export type ClaudeSession = {
   user: [string, string][];
   assistant: [string, string][];
@@ -44,7 +44,7 @@ export function parseClaudeTranscript(file: string | undefined, cwd: string): Cl
           const ev = pending.get(b.tool_use_id);
           if (!ev) continue;
           pending.delete(b.tool_use_id);
-          ev.ok = !b.is_error;
+          ev.ok = b.is_error ? false : ev.input.run_in_background ? null : true; // started is not finished
           ev.result = Array.isArray(b.content) ? b.content.map((x: any) => x?.text ?? "").join("\n") : typeof b.content === "string" ? b.content : "";
         }
       }
@@ -61,20 +61,24 @@ export function parseClaudeTranscript(file: string | undefined, cwd: string): Cl
         if (b.type === "text" && typeof b.text === "string" && b.text.trim()) s.assistant.push([when, b.text.trim()]);
         else if (b.type === "tool_use") {
           const name = String(b.name ?? ""), input = isObj(b.input) ? b.input : {};
-          const ev: ToolEvent = { when, tool: name, input, ok: null, result: "" };
+          const ev: ToolEvent = { when, tool: name, input, ok: null, result: "", ...(typeof d.cwd === "string" ? { cwd: d.cwd } : {}) };
           s.events.push(ev);
           if (typeof b.id === "string") pending.set(b.id, ev);
-          const fp = input.file_path ?? input.notebook_path ?? input.path;
-          if (typeof fp === "string" && EDIT_TOOLS.has(name)) {
-            const r = rel(fp, cwd);
-            s.edited = s.edited.filter((x) => x !== r);
-            s.edited.push(r);
-          }
           if (name === "TodoWrite" && Array.isArray(input.todos)) s.todos = input.todos;
         }
       }
     }
   }
+  // an edit that errored or was declined changed nothing; latest edit last
+  const last = new Set<string>();
+  for (const e of s.events) {
+    const fp = e.input.file_path ?? e.input.notebook_path ?? e.input.path;
+    if (typeof fp !== "string" || !EDIT_TOOLS.has(e.tool) || e.ok === false) continue;
+    const r = rel(fp, cwd);
+    last.delete(r);
+    last.add(r);
+  }
+  s.edited = [...last];
   return s;
 }
 
@@ -86,7 +90,9 @@ export function taskStartIndex(s: ClaudeSession, cwd: string): number {
   const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // path boundary after cwd: /work/demo must not match /work/demo2
   const re = new RegExp("(?:" + forms.map(esc).join("|") + ")(?=[/\\s\"'\\\\]|$)");
-  const first = s.events.find((e) => re.test(JSON.stringify(e.input)));
+  const root = real(cwd);
+  const inside = (p?: string) => !!p && (real(p) + path.sep).startsWith(root + path.sep);
+  const first = s.events.find((e) => inside(e.cwd) || re.test(JSON.stringify(e.input)));
   if (!first) return 0;
   let idx = 0;
   s.user.forEach(([w], i) => { if (w && w <= first.when) idx = i; });

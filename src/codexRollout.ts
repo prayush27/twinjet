@@ -19,6 +19,9 @@ export type CodexSession = {
 const textOf = (c: unknown): string =>
   typeof c === "string" ? c : Array.isArray(c) ? c.map((x) => (x && typeof x === "object" && typeof (x as any).text === "string" ? (x as any).text : "")).join("\n") : "";
 
+// File names in an apply_patch body, raw or inside a JSON/JS string (where the line ends with a literal \\n).
+export const patchFiles = (body: string) => [...body.matchAll(/\*\*\* (?:Update|Add|Delete) File: (.+?)\s*(?=\\r|\\n|\r|\n|"|`|$)/g)].map((m) => m[1]);
+
 const INJECTED = ["<environment_context>", "<user_instructions>", "<INSTRUCTIONS>", "<user_shell_command>", "# AGENTS.md instructions"];
 
 export function findCodexSession(cwd: string, sinceMs: number): string | undefined {
@@ -71,8 +74,7 @@ export function parseCodexRollout(file: string | undefined): CodexSession {
         const ev = { when, tool: String(p.name ?? typ), input: body, output: "" };
         s.calls.push(ev);
         if (p.call_id) calls.set(p.call_id, ev);
-        for (const m of body.matchAll(/\*\*\* (?:Update|Add|Delete) File: ([^\s\\"]+)/g))
-          if (!s.patched.includes(m[1])) s.patched.push(m[1]);
+        for (const f of patchFiles(body)) if (!s.patched.includes(f)) s.patched.push(f);
       } else if (typ === "custom_tool_call_output" || typ === "function_call_output") {
         const ev = calls.get(p.call_id);
         if (ev) ev.output = textOf(p.output);

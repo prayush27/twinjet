@@ -376,7 +376,7 @@ test("codex -> claude: each command of a multi-command exec is judged, test runs
   const { cwd } = project();
   const out = JSON.stringify([{ status: "fulfilled", value: { exit_code: 0, output: "## main" } }, { status: "fulfilled", value: { exit_code: 1, output: "1 failing" } }]);
   const sessionPath = rollout(cwd, (t) => t + execCall("2026-01-01T11:00:15.000Z", "c9",
-    'await Promise.allSettled(["git status","npm test"].map(async cmd=>text(await tools.exec_command({cmd}))))', out));
+    'text(await Promise.allSettled([tools.exec_command({cmd:"git status"}),tools.exec_command({cmd:"npm test"})]))', out));
   fs.writeFileSync(path.join(cwd, "src", "a.ts"), "export const a = 2;\n"); // no TODO, so section 5 opens with the last message
   const { dir } = await buildHandoff({ from: "codex", to: "claude", cwd, sessionPath, runTests: false, now: NOW });
   const md = fs.readFileSync(path.join(dir, "HANDOFF.md"), "utf8");
@@ -396,13 +396,13 @@ test("codex -> claude: a patch that failed to apply is not listed as an edit", a
   assert.match(section(md, "4. Failed"), /apply_patch `src\/a\.ts` failed/);
 });
 
-test("codex -> claude: a mapped list before a cmd: call still pairs each command with its own exit code", async () => {
+test("codex -> claude: parallel calls that print as they finish are judged as a group, never paired by guess", async () => {
   const { cwd } = project();
   const out = 'Output:\n{"exit_code":1,"output":"1 failing"}\n{"exit_code":0,"output":"## main"}';
   const sessionPath = rollout(cwd, (t) => t + execCall("2026-01-01T11:00:15.000Z", "c9",
     'await Promise.allSettled(["npm test"].map(async cmd=>text(await tools.exec_command({cmd}))));\ntext(await tools.exec_command({cmd:"git status"}))', out));
   const { dir } = await buildHandoff({ from: "codex", to: "claude", cwd, sessionPath, runTests: false, now: NOW });
-  assert.match(section(fs.readFileSync(path.join(dir, "HANDOFF.md"), "utf8"), "3. Verified"), /Codex ran `npm test` at [^\n]* -> FAILED/);
+  assert.match(section(fs.readFileSync(path.join(dir, "HANDOFF.md"), "utf8"), "3. Verified"), /Codex ran `npm test ; git status` at [^\n]* -> FAILED/);
 });
 
 test("commits: a commit that finishes after its tool call (slow hook) is still in the window", async () => {
@@ -412,7 +412,7 @@ test("commits: a commit that finishes after its tool call (slow hook) is still i
   finally { delete process.env.GIT_COMMITTER_DATE; delete process.env.GIT_AUTHOR_DATE; }
   fs.appendFileSync(transcript,
     JSON.stringify({ type: "assistant", timestamp: "2026-01-01T10:07:40.000Z", message: { content: [{ type: "tool_use", id: "g2", name: "Bash", input: { command: "git commit -am late" } }] } }) + "\n" +
-    JSON.stringify({ type: "user", timestamp: "2026-01-01T10:15:00.000Z", message: { content: [{ type: "tool_result", tool_use_id: "g2", content: "ok", is_error: false }] } }) + "\n");
+    JSON.stringify({ type: "user", timestamp: "2026-01-01T10:15:00.000Z", message: { content: [{ type: "tool_result", tool_use_id: "g2", content: `[main ${git(cwd, "rev-parse", "--short", "HEAD").out.trim()}] late`, is_error: false }] } }) + "\n");
   const { dir } = await claudeToCodex({ cwd, sessionPath: transcript, runTests: false, now: NOW });
   assert.match(section(fs.readFileSync(path.join(dir, "HANDOFF.md"), "utf8"), "2. Done"), /committed by Claude Code: \w+ late/);
 });
@@ -443,9 +443,32 @@ test("commits: only inside the task window, and authorship only with a git commi
   let d = await done(NOW);
   assert.match(d, /\*\*\[observed\]\*\* commit landed while Claude Code was working \(author not confirmed\): \w+ inside/);
   assert.doesNotMatch(d, /early|\binit\b/);
-  fs.appendFileSync(transcript, JSON.stringify({ type: "assistant", timestamp: "2026-01-01T10:06:20.000Z", message: { content: [{ type: "tool_use", id: "g1", name: "Bash", input: { command: "git add . && git commit -m inside" } }] } }) + "\n");
+  fs.appendFileSync(transcript, JSON.stringify({ type: "assistant", timestamp: "2026-01-01T10:06:20.000Z", message: { content: [{ type: "tool_use", id: "g1", name: "Bash", input: { command: "git add . && git commit -m inside" } }] } }) + "\n" +
+    JSON.stringify({ type: "user", timestamp: "2026-01-01T10:06:40.000Z", message: { content: [{ type: "tool_result", tool_use_id: "g1", content: `[main ${git(cwd, "rev-parse", "--short", "HEAD").out.trim()}] inside`, is_error: false }] } }) + "\n");
   d = await done(new Date(2026, 0, 2, 10, 0, 0));
   assert.match(d, /\*\*\[observed\]\*\* committed by Claude Code: \w+ inside/);
 });
 
 const section = (md: string, title: string) => md.split(`## ${title}`)[1]?.split("\n## ")[0] ?? "";
+
+test("never a false pass: piped tests, background tests, and stdout that looks like an exit code", async () => {
+  const { cwd, transcript } = project();
+  const call = (id: string, input: object, content: string) =>
+    JSON.stringify({ type: "assistant", timestamp: "2026-01-01T10:07:00.000Z", message: { content: [{ type: "tool_use", id, name: "Bash", input }] } }) + "\n" +
+    JSON.stringify({ type: "user", timestamp: "2026-01-01T10:07:01.000Z", message: { content: [{ type: "tool_result", tool_use_id: id, content, is_error: false }] } }) + "\n";
+  fs.appendFileSync(transcript, call("p1", { command: "npm test 2>&1 | tail -5" }, "1 failing") + call("p2", { command: "npm run check", run_in_background: true }, "started") + call("p3", { command: "npm test 2>&1" }, "ok"));
+  const v = section(fs.readFileSync(path.join((await claudeToCodex({ cwd, sessionPath: transcript, runTests: false, now: NOW })).dir, "HANDOFF.md"), "utf8"), "3. Verified");
+  assert.match(v, /tail -5` at [^\n]* -> exit 0, but this command can hide a failure/);
+  assert.match(v, /npm run check` at [^\n]* -> no result/);
+  assert.match(v, /`npm test 2>&1` at [^\n]* -> ok/);
+  assert.equal(codexOk('Process exited with code 1\nOutput:\n{"exit_code":0}'), false);
+});
+
+test("codex -> claude: a patch and a failing test in one script are two events, and spaces in names survive", async () => {
+  const { cwd } = project();
+  const sessionPath = rollout(cwd, (t) => t + execCall("2026-01-01T11:00:15.000Z", "c9",
+    'text(await tools.apply_patch("*** Begin Patch\\n*** Update File: my file.ts\\n@@\\n+x\\n*** End Patch"));\ntext(await tools.exec_command({cmd:"npm test"}))', '{}\n{"exit_code":1,"output":"1 failing"}'));
+  const md = fs.readFileSync(path.join((await buildHandoff({ from: "codex", to: "claude", cwd, sessionPath, runTests: false, now: NOW })).dir, "HANDOFF.md"), "utf8");
+  assert.match(section(md, "2. Done"), /`my file\.ts`/);
+  assert.match(section(md, "3. Verified"), /`npm test` at [^\n]* -> FAILED/);
+});

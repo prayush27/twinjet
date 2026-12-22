@@ -24,3 +24,8 @@ for (const [name, [input, secret]] of Object.entries(secrets)) {
 for (const s of ["mkdir -p src/x", "ls -p", "password_reset_view.py", "TOKEN_LIMIT=4"]) {
   test(`leaves ${s}`, () => assert.equal(redact(s), s));
 }
+
+test("secrets inside JSON are redacted, plain numbers are not", () => {
+  assert.doesNotMatch(redact('{"password": "hunter2hunter2", "api_key":"abcdef123456"}'), /hunter2|abcdef123456/);
+  assert.match(redact('{"max_tokens": 100000}'), /100000/);
+});

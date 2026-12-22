@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { redact } from "./redact.ts";
 
@@ -26,7 +26,7 @@ export function gitInfo(cwd: string, sinceIso?: string, untilIso?: string): GitI
   const fmt = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
   // no commits yet: HEAD doesn't exist, so show what is staged
   const base = sh(["git", "rev-parse", "--verify", "-q", "HEAD"], cwd).code === 0 ? "HEAD" : "--cached";
-  let diff = g("diff", ...fmt, base);
+  let diff = redact(g("diff", ...fmt, base)); // before the cut: half a key no longer looks like one
   if (diff.length > MAX_DIFF) diff = diff.slice(0, MAX_DIFF) + "\n[diff truncated]";
   const lines = (s: string) => s.split("\n").filter(Boolean);
   return {
@@ -43,7 +43,7 @@ export function gitInfo(cwd: string, sinceIso?: string, untilIso?: string): GitI
 
 export function detectTestCommand(cwd: string): string | undefined {
   const has = (f: string) => existsSync(join(cwd, f));
-  const read = (f: string) => readFileSync(join(cwd, f), "utf8");
+  const read = (f: string) => { try { return readFileSync(join(cwd, f), "utf8"); } catch { return ""; } };
   if (has("package.json")) {
     try {
       const test: string = JSON.parse(read("package.json")).scripts?.test ?? "";
@@ -83,7 +83,7 @@ export async function runTests(cwd: string, enabled: boolean, timeoutMs = 180000
       done = true;
       clearTimeout(timer);
       process.removeListener("exit", killGroup);
-      resolve({ cmd, code, out: out.slice(-MAX_TEST_OUT), secs: Math.round((Date.now() - start) / 100) / 10, timedOut });
+      resolve({ cmd, code, out: redact(out).slice(-MAX_TEST_OUT), secs: Math.round((Date.now() - start) / 100) / 10, timedOut });
     };
     const timer = setTimeout(() => {
       timedOut = true;
@@ -106,7 +106,7 @@ export function findMarkers(cwd: string, git: GitInfo): [file: string, text: str
   for (const u of git.untracked) {
     try {
       const p = join(cwd, u);
-      const st = statSync(p);
+      const st = lstatSync(p);
       if (!st.isFile() || st.size >= 200_000) continue;
       const buf = readFileSync(p);
       if (buf.includes(0)) continue;
@@ -142,8 +142,10 @@ export function projectFacts(cwd: string): string[] {
   }
   for (const f of ["pyproject.toml", "requirements.txt", "Cargo.toml", "go.mod", "Makefile", "Dockerfile", ".env.example"]) {
     const p = join(cwd, f);
-    if (existsSync(p)) {
-      const head = readFileSync(p, "utf8").slice(0, 4000).split("\n").slice(0, 40).join("\n").trimEnd();
+    let body = "";
+    try { body = redact(readFileSync(p, "utf8")); } catch {} // missing, or a folder with that name
+    if (body) {
+      const head = body.slice(0, 4000).split("\n").slice(0, 40).join("\n").trimEnd();
       facts.push(`**${f}** (first 40 lines):\n\`\`\`\n${head}\n\`\`\``);
     }
   }

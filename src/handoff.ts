@@ -5,7 +5,7 @@ import path from "node:path";
 import { paths, ensureDirs } from "./paths.ts";
 import { redact } from "./redact.ts";
 import { parseClaudeTranscript, taskStartIndex, rel, type ToolEvent } from "./claudeTranscript.ts";
-import { findCodexSession, parseCodexRollout } from "./codexRollout.ts";
+import { findCodexSession, parseCodexRollout, patchFiles } from "./codexRollout.ts";
 import { sh, gitInfo, runTests, findMarkers, readRules, projectFacts } from "./evidence.ts";
 import { usedSkills } from "./skills.ts";
 import { BACK, TAKEOVER } from "./util.ts";
@@ -52,6 +52,12 @@ function describe(ev: ToolEvent, cwd: string): string {
 const status = (ok: boolean | null) => (ok ? "ok" : ok === false ? "FAILED" : "no result");
 
 const TESTY = /(^|[;&|(]\s*|\bnpx\s+)((npm|pnpm|yarn|bun)\s+(run\s+)?(test|build|lint|typecheck|check)\b|(python3?\s+-m\s+)?pytest\b|jest\b|vitest\b|mocha\b|cargo\s+(test|build|clippy)\b|go\s+(test|build|vet)\b|tsc\b|eslint\b|ruff\b|mypy\b|make\s+(test|check|build)\b)/m;
+// "npm test | tail" exits 0 even when the tests fail, so a clean exit proves nothing there.
+function checkStatus(ev: ToolEvent): string {
+  const cmd = String(ev.input.command), m = TESTY.exec(cmd);
+  const rest = m ? cmd.slice(m.index + m[0].length).trim().replace(/\d?>&\d|&>/g, "") : "";
+  return ev.ok && /[|;\n]|(?<!&)&(?!&)/.test(rest) ? "exit 0, but this command can hide a failure: run it again" : status(ev.ok);
+}
 const REJECTED = ["doesn't want to proceed", "was rejected", "Permission for this action was denied"];
 
 type Tests = Awaited<ReturnType<typeof runTests>>;
@@ -105,6 +111,7 @@ const lit = (x: string) => { try { return JSON.parse(`"${x}"`) as string; } catc
 // ["a","b"].map(...) list of them; else the raw input.
 // shortcut: only double-quoted JS strings are read; single-quoted or template commands fall back to the raw script.
 export function codexCommands(body: string): string[] {
+  if (body.length > 1_000_000) return [body];
   try {
     const a = JSON.parse(body);
     const c = a?.cmd ?? a?.command;
@@ -113,7 +120,7 @@ export function codexCommands(body: string): string[] {
   } catch {}
   // [position in the script, command], so exit codes pair with commands in the order they ran
   const found: [number, string][] = [...body.matchAll(/\bcmd"?\s*:\s*"((?:[^"\\]|\\.)*)"/g)].map((m) => [m.index, lit(m[1])]);
-  for (const list of body.matchAll(/\[((?:\s*"(?:[^"\\]|\\.)*"\s*,?)+)\]\s*\.map\(/g))
+  for (const list of body.matchAll(/\[(\s*"(?:[^"\\]|\\.)*"(?:\s*,\s*"(?:[^"\\]|\\.)*")*\s*,?\s*)\]\s*\.map\(/g))
     for (const m of list[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)) found.push([list.index + 1 + m.index, lit(m[1])]);
   return found.length ? found.sort((x, y) => x[0] - y[0]).map(([, c]) => c) : [body];
 }
@@ -121,9 +128,11 @@ export function codexCommands(body: string): string[] {
 // escaped, so an unescaped "exit_code" key is Codex's, not the command's stdout.
 // shortcut: these are the output formats seen in Codex 0.175; an unknown format gives no codes.
 function codexCodes(out: string): number[] {
-  const json = [...out.matchAll(/(?<!\\)"exit_code"\s*:\s*(-?\d+)/g)];
-  const plain = json.length ? json : [...out.matchAll(/^(?:Exit code:|Process exited with code) (-?\d+)/gm)];
-  return plain.map((m) => Number(m[1]));
+  const header = /^(?:Exit code:|Process exited with code) (-?\d+)/gm;
+  // Codex's own header comes before "Output:"; a command could print JSON that looks like an exit code after it
+  const plain = header.test(out.split(/^Output:/m)[0]);
+  header.lastIndex = 0;
+  return [...out.matchAll(plain ? header : /(?<!\\)"exit_code"\s*:\s*(-?\d+)/g)].map((m) => Number(m[1]));
 }
 // false if any code is non-zero or a promise was rejected, true only if codes were found and all are 0.
 export function codexOk(out: string): boolean | null {
@@ -132,7 +141,15 @@ export function codexOk(out: string): boolean | null {
   return codes.length ? true : null;
 }
 
+// Redacts before anything is shortened: a key cut in half no longer looks like a key.
 function readSession(from: Engine, file: string | undefined, cwd: string): Session {
+  const s = readRaw(from, file, cwd);
+  const pairs = (l: [string, string][]) => l.map(([w, x]): [string, string] => [w, redact(x)]);
+  return { ...s, user: pairs(s.user), assistant: pairs(s.assistant), events: s.events.map((e) => ({ ...e, result: redact(e.result),
+    input: Object.fromEntries(Object.entries(e.input).map(([k, v]) => [k, typeof v === "string" && !/path$/.test(k) ? redact(v) : v])) })) };
+}
+
+function readRaw(from: Engine, file: string | undefined, cwd: string): Session {
   if (from === "claude") {
     const t = parseClaudeTranscript(file, cwd);
     return { ...t, id: file ? path.basename(file, ".jsonl") : undefined };
@@ -142,21 +159,31 @@ function readSession(from: Engine, file: string | undefined, cwd: string): Sessi
   // the turn's final answer, when it is not already the last message
   if (c.last?.trim() && assistant.at(-1)?.[1] !== c.last.trim()) assistant.push(["", c.last.trim()]);
   const events = c.calls.flatMap((e): ToolEvent[] => {
-    const files = [...e.input.matchAll(/\*\*\* (?:Update|Add|Delete) File: ([^\s\\"]+)/g)].map((m) => m[1]);
+    const files = patchFiles(e.input);
+    const events: ToolEvent[] = [];
+    const cmds = codexCommands(e.input).filter((c) => !files.length || c !== e.input), codes = codexCodes(e.output);
     if (files.length) {
-      const ok = codexOk(e.output) ?? (/^Success/m.test(e.output) ? true : /error|failed to apply/i.test(e.output) ? false : null);
-      return [{ when: e.when, tool: e.tool, input: { path: files.join(", ") }, ok, result: e.output }];
+      const said = /^(Success|Done!)/m.test(e.output) ? true : /failed to apply|verification failed/i.test(e.output) ? false : null;
+      // a script can patch and then run commands: their exit codes say nothing about the patch
+      const ok = said ?? (cmds.length ? null : codexOk(e.output) ?? (/error/i.test(e.output) ? false : null));
+      events.push({ when: e.when, tool: e.tool, input: { path: files.join(", "), files }, ok, result: e.output });
     }
-    // one event per command; each gets its own exit code when the counts line up
-    const cmds = codexCommands(e.input), codes = codexCodes(e.output);
-    return cmds.map((command, i) => ({ when: e.when, tool: e.tool, input: { command },
-      ok: cmds.length > 1 && codes.length === cmds.length ? codes[i] === 0 : codexOk(e.output), result: e.output }));
+    const one = (command: string, ok: boolean | null): ToolEvent => ({ when: e.when, tool: e.tool, input: { command }, ok, result: e.output });
+    if (cmds.length < 2) return [...events, ...cmds.map((c) => one(c, codexOk(e.output)))];
+    // Each command gets its own exit code only when that is certain: same count, and run one after another.
+    // Otherwise a failure belongs to the group, and a success is unknown unless every code is 0.
+    const sure = codes.length === cmds.length;
+    // One text(await Promise.all([...])) prints in script order; a text() inside each parallel call prints in finish order.
+    const inOrder = !/\bPromise\.|\.map\(/.test(e.input) || (/\btext\(\s*await\s+Promise\.all(Settled)?\(/.test(e.input) && e.input.match(/\btext\(/g)!.length === 1);
+    if (sure && inOrder) return [...events, ...cmds.map((c, i) => one(c, codes[i] === 0))];
+    if (codexOk(e.output) === false) return [...events, one(cmds.join(" ; "), false)];
+    return [...events, ...cmds.map((c) => one(c, sure ? true : null))];
   });
   const start = [c.user[0]?.[0], c.assistant[0]?.[0], c.calls[0]?.when].filter(Boolean).sort()[0];
   // a patch that failed to apply edited nothing; latest edit last, like Claude's list
   const edited: string[] = [];
-  for (const e of events) if (typeof e.input.path === "string" && e.ok !== false)
-    for (const f of e.input.path.split(", ").map((x) => rel(x, cwd))) { if (edited.includes(f)) edited.splice(edited.indexOf(f), 1); edited.push(f); }
+  for (const e of events) if (Array.isArray(e.input.files) && e.ok !== false)
+    for (const f of (e.input.files as string[]).map((x) => rel(x, cwd))) { if (edited.includes(f)) edited.splice(edited.indexOf(f), 1); edited.push(f); }
   return { user: c.user, assistant, events, edited, todos: null, start, end: c.end, id: c.id };
 }
 
@@ -190,7 +217,8 @@ export async function buildHandoff(opts: {
   // The current task starts at the user message right before Claude first touched this project.
   const taskUsers = from === "claude" ? t.user.slice(taskStartIndex(t, cwd)) : t.user;
   const taskStart = taskUsers[0]?.[0];
-  const taskEvents = taskStart ? t.events.filter((e) => !e.when || e.when >= taskStart) : t.events;
+  // Codex: every event counts, because Twinjet's own opening prompt is not in the user list.
+  const taskEvents = taskStart && from === "claude" ? t.events.filter((e) => !e.when || e.when >= taskStart) : t.events;
   const inside = t.edited.filter((f) => !path.isAbsolute(f));
   const outside = t.edited.filter((f) => path.isAbsolute(f));
   // Commits count only inside this task's window: from its start to 5 minutes after the session's last line.
@@ -198,8 +226,9 @@ export async function buildHandoff(opts: {
   const lastAt = [...t.user, ...t.assistant].map(([w]) => w).concat(t.events.map((e) => e.when), t.end ?? "").filter(Boolean).sort().at(-1);
   const until = lastAt && !Number.isNaN(Date.parse(lastAt)) ? new Date(Date.parse(lastAt) + 300000).toISOString() : undefined;
   const g = gitInfo(cwd, since !== undefined ? new Date(since).toISOString() : taskStart ?? t.start, until);
-  // Authorship is claimed only when the session itself ran `git commit`.
-  const committed = taskEvents.some((e) => isCmd(e) && /\bgit\b[^\n;&|]*\bcommit\b/.test(String(e.input.command)));
+  // Authorship is claimed only for a commit whose hash git printed ("[main abc1234] ...") in this session.
+  const own = taskEvents.filter((e) => isCmd(e) && e.ok !== false).flatMap((e) => [...e.result.matchAll(/^\[[^\]\n]* ([0-9a-f]{7,40})\]/gm)].map((m) => m[1]));
+  const committed = (c: string) => { const h = c.split(" ")[0]; return own.some((x) => x.startsWith(h) || h.startsWith(x)); };
   const tests = await runTests(cwd, opts.runTests);
   const ran = !!tests.cmd && !tests.skipped;
   const markers = findMarkers(cwd, g);
@@ -232,6 +261,7 @@ export async function buildHandoff(opts: {
     const bodies: string[] = [];
     for (const u of g.untracked.slice(0, 30)) {
       try {
+        if (!fs.lstatSync(path.join(cwd, u)).isFile()) continue; // a link can point outside the project
         const buf = fs.readFileSync(path.join(cwd, u));
         if (buf.length < 60_000 && !buf.includes(0)) bodies.push(`\n===== NEW FILE: ${u} =====\n` + buf.toString("utf8"));
       } catch {}
@@ -290,7 +320,7 @@ export async function buildHandoff(opts: {
     if (opts.previousDir && !sessionPath) D.push(`- No ${F} session was found for this project after the handoff. ${F} may not have run.`);
     if (g.isRepo) {
       for (const c of g.sessionCommits.slice(0, n(15)))
-        D.push(committed ? `- **[observed]** committed by ${F}: ${c}` : `- **[observed]** commit landed while ${F} was working (author not confirmed): ${c}`);
+        D.push(committed(c) ? `- **[observed]** committed by ${F}: ${c}` : `- **[observed]** commit landed while ${F} was working (author not confirmed): ${c}`);
       if (g.sessionCommits.length > n(15)) D.push(`- **[observed]** and ${g.sessionCommits.length - n(15)} more commits (see \`details/05-git.md\`)`);
     }
     if (inside.length) D.push(`- **[observed]** ${F} edited ${inside.length} file(s) in this project, most recent first: ` +
@@ -308,14 +338,15 @@ export async function buildHandoff(opts: {
     else if (tests.skipped) L.push(`- Tests were not run at handoff (\`${tests.cmd}\`). Run them first.`);
     else L.push("- No test command found in this project.");
     const checks = taskEvents.filter((e) => isCmd(e) && TESTY.test(oneline(e.input.command, 500)));
-    for (const ev of checks.slice(-8)) L.push(`- **[observed]** ${F} ran \`${oneline(ev.input.command)}\` at ${ts(ev.when)} -> ${status(ev.ok)}`);
+    for (const ev of checks.slice(-8)) L.push(`- **[observed]** ${F} ran \`${oneline(ev.input.command)}\` at ${ts(ev.when)} -> ${checkStatus(ev)}`);
 
     L.push("\n## 4. Failed / stuck\n");
     const Fl: string[] = [];
     if (ran && tests.code !== 0) Fl.push(`- **[observed]** tests failing now. Last lines:\n${code(clip(tail(tests.out, 30), 2000))}`);
     const recent = taskEvents.slice(-40); // only fresh errors
+    const same = (a: ToolEvent, b: ToolEvent) => (isCmd(a) ? a.input.command === b.input.command : describe(a, cwd) === describe(b, cwd));
     const errors = recent.filter((ev, i) => ev.ok === false && !REJECTED.some((r) => ev.result.includes(r)) &&
-      !recent.slice(i + 1).some((l) => l.tool === ev.tool && l.ok && describe(l, cwd) === describe(ev, cwd)));
+      !recent.slice(i + 1).some((l) => l.tool === ev.tool && l.ok && same(l, ev)));
     for (const ev of errors.slice(-6)) Fl.push(`- **[observed]** ${ev.tool} ${describe(ev, cwd)} failed at ${ts(ev.when)}:\n${code(clip(tail(ev.result, 12), 1500))}`);
     for (const x of todo("in_progress").slice(0, n(10))) Fl.push(`- ${TAG} in progress: ${clip(x, 200)}`);
     L.push(...(Fl.length ? Fl : ["- Nothing failing that Twinjet could see."]));
