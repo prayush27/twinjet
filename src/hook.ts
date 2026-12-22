@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { loadConfig } from "./config.ts";
 import { codexLimits, findCodexRolloutById } from "./codexRollout.ts";
 import type { Engine } from "./engines.ts";
+import fs from "node:fs";
 import { dueQuestion, updateLaunch, withClaudeUsage, type LaunchState } from "./state.ts";
 import { logError } from "./util.ts";
 
@@ -24,14 +25,34 @@ function parse(payload: string): any {
   return d;
 }
 
-export async function runHook(engine: Engine, payload: string, env: NodeJS.ProcessEnv): Promise<void> {
+// Claude names the full window in the session file when a reply is cut off by the limit.
+function limitFromTranscript(file: unknown): Pick<LaunchState, "fiveHour" | "sevenDay"> {
+  if (typeof file !== "string") return {};
+  try {
+    const lines = fs.readFileSync(file, "utf8").trimEnd().split("\n").slice(-20).reverse();
+    for (const l of lines) {
+      const q = l.includes("quotaLimits") && JSON.parse(l).quotaLimits;
+      if (q && Number.isFinite(q.resetsAt)) return { [/seven|week/i.test(String(q.rateLimitType)) ? "sevenDay" : "fiveHour"]: { pct: 100, resetsAt: q.resetsAt } };
+    }
+  } catch {}
+  return {};
+}
+
+// Returns what to print: Claude reads a SessionStart hook's output as background information.
+export async function runHook(engine: Engine, payload: string, env: NodeJS.ProcessEnv): Promise<string> {
   if (engine === "codex" && payload) {
     try { chainUserNotify(payload, env); } catch (e) { logError("hook", e); }
   }
   const id = env.TWINJET_LAUNCH_ID;
-  if (!id) return;
+  if (!id) return "";
   try {
     const d = parse(payload);
+    if (engine === "claude" && d.hook_event_name === "SessionStart") {
+      if (typeof d.session_id === "string") updateLaunch(id, (s) => ({ ...s, engine, sessionId: d.session_id, transcriptPath: typeof d.transcript_path === "string" ? d.transcript_path : s.transcriptPath }), env);
+      if (!env.TWINJET_CONTEXT || !["startup", "resume"].includes(d.source)) return "";
+      return JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: fs.readFileSync(env.TWINJET_CONTEXT, "utf8").slice(0, 9500) } });
+    }
+    const cut = engine === "claude" && d.hook_event_name === "StopFailure" && d.error === "rate_limit" ? limitFromTranscript(d.transcript_path) : {};
     let turn: (s: LaunchState) => LaunchState;
     if (engine === "claude") {
       turn = (s) => ({
@@ -39,13 +60,17 @@ export async function runHook(engine: Engine, payload: string, env: NodeJS.Proce
         sessionId: typeof d.session_id === "string" ? d.session_id : s.sessionId,
         transcriptPath: typeof d.transcript_path === "string" ? d.transcript_path : s.transcriptPath,
         lastMessage: typeof d.last_assistant_message === "string" ? d.last_assistant_message : s.lastMessage,
+        background: Array.isArray(d.background_tasks) ? d.background_tasks.length : 0,
+        ...cut,
       });
     } else {
       const thread = typeof d["thread-id"] === "string" ? d["thread-id"] : undefined;
-      const lim = thread ? codexLimits(findCodexRolloutById(thread)) : {};
+      const file = thread ? findCodexRolloutById(thread) : undefined;
+      const lim = codexLimits(file);
       turn = (s) => ({
         ...s,
         sessionId: thread ?? s.sessionId,
+        transcriptPath: file ?? s.transcriptPath,
         lastMessage: typeof d["last-assistant-message"] === "string" ? d["last-assistant-message"] : s.lastMessage,
         fiveHour: lim.fiveHour ?? s.fiveHour,
         sevenDay: lim.sevenDay ?? s.sevenDay,
@@ -59,7 +84,10 @@ export async function runHook(engine: Engine, payload: string, env: NodeJS.Proce
       const ask = dueQuestion(n, threshold, Date.now());
       return ask ? { ...n, ask } : n;
     }, env);
+    // The logbook photo can take a moment in a big project, and the CLI is waiting for this hook.
+    if (env.TWINJET_CLI) spawn(process.execPath, [env.TWINJET_CLI, "seen", id], { detached: true, stdio: "ignore", env }).on("error", (e) => logError("seen", e)).unref();
   } catch (e) {
     logError("hook", e);
   }
+  return "";
 }

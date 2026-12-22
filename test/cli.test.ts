@@ -23,7 +23,7 @@ const run = (args: string[], env: Record<string, string> = {}, cwd?: string) => 
 test("--help lists every command", () => {
   const r = run(["--help"]);
   assert.equal(r.status, 0);
-  for (const c of ["status", "handoff --preview", "handoff now", "config threshold", "config never-handoff", "doctor", "claude --help"]) assert.match(r.stdout, new RegExp(c));
+  for (const c of ["status", "handoff --preview", "switch", "install", "config share", "config threshold", "config never-handoff", "doctor", "twinjet claude"]) assert.match(r.stdout, new RegExp(c));
 });
 
 test("config threshold validates and saves", () => {
@@ -32,14 +32,14 @@ test("config threshold validates and saves", () => {
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /90 and 99/);
   assert.equal(run(["config", "threshold", "97"], { TWINJET_HOME: home }).status, 0);
-  assert.match(run(["status"], { TWINJET_HOME: home }).stdout, /Threshold: 97%/);
+  assert.match(run(["status"], { TWINJET_HOME: home }).stdout, /Asks at: 97%/);
 });
 
 test("status with no runs", () => {
   const r = run(["status"]);
   assert.match(r.stdout, /No Claude sessions recorded yet\./);
   assert.match(r.stdout, /Codex: unknown/);
-  assert.match(r.stdout, /Threshold: 95%/);
+  assert.match(r.stdout, /Asks at: 95%/);
 });
 
 test("status lists recent runs, skips old ones, omits missing windows", () => {
@@ -66,7 +66,7 @@ test("doctor reports checks and fails when claude is missing", () => {
   assert.equal(r.status, 1);
   assert.match(r.stdout, /^fail .*claude/m);
   assert.match(r.stdout, /^ok .*codex 1\.0\.0/m);
-  assert.match(r.stdout, /^warn .*skills/m);
+  assert.match(r.stdout, /^warn .*twinjet install/m);
   fs.writeFileSync(path.join(bin, "claude"), "#!/bin/sh\necho 2.0.0\n", { mode: 0o755 });
   assert.equal(run(["doctor"], { PATH: `${bin}:${SAFE}` }).status, 0);
 });
@@ -75,7 +75,7 @@ test("handoff --preview without a run builds from git only and prints HANDOFF.md
   const cwd = tmp();
   const r = run(["handoff", "--preview"], {}, cwd);
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /No Claude session recorded for this folder/);
+  assert.match(r.stdout, /No Claude Code session was found for this folder/);
   assert.match(r.stdout, /## 0\. Before you edit anything/);
 });
 
@@ -83,10 +83,10 @@ test("config threshold abc exits 1", () => {
   assert.equal(run(["config", "threshold", "abc"]).status, 1);
 });
 
-test("help with other args goes to Claude, not Twinjet help", () => {
-  const r = run(["help", "--model", "x"], { ALLOW_GUARD_HIT: "1" });
-  assert.equal(r.status, 97);
-  assert.doesNotMatch(r.stdout, /two engines/);
+test("twinjet claude and codex start the real CLI; an unknown command does not", () => {
+  assert.equal(run(["claude", "--version"], { ALLOW_GUARD_HIT: "1" }).status, 97);
+  assert.equal(run(["codex", "exec", "x"], { ALLOW_GUARD_HIT: "1" }).status, 97);
+  assert.equal(run(["codexx"]).status, 1);
 });
 
 test("config never-handoff toggles this folder", () => {

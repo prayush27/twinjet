@@ -1,5 +1,7 @@
 import fs from "node:fs";
+import path from "node:path";
 import { ensureDirs, paths } from "./paths.ts";
+import { real } from "./util.ts";
 
 export type Config = { threshold: number; neverHandoff: string[] };
 const DEFAULT = 95;
@@ -34,3 +36,6 @@ export function toggleNeverHandoff(dir: string): boolean {
   save({ ...c, neverHandoff: on ? [...c.neverHandoff, dir] : c.neverHandoff.filter((d) => d !== dir) });
   return on;
 }
+
+// A folder set to never hand off covers everything inside it.
+export const neverHere = (dir: string) => loadConfig().neverHandoff.some((d) => (real(dir) + path.sep).startsWith(real(d) + path.sep));

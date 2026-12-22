@@ -59,7 +59,7 @@ const soon = () => Math.floor(Date.now() / 1000) + 3600;
 
 test("claude hook: tap usage at 96 plus Stop sets a switch ask and stores the reply", async () => {
   const tapOut = await runTap(JSON.stringify({ session_id: "s1", cwd: "/proj", transcript_path: "/t.jsonl", rate_limits: { five_hour: { used_percentage: 96, resets_at: soon() } } }), env("claude"));
-  assert.match(tapOut, /^Twinjet: Claude at 96% of its 5-hour limit\. Twinjet will offer Codex after this reply\.$/);
+  assert.match(tapOut, /^Twinjet: Claude at 96% of its 5-hour limit\. Twinjet will ask after this reply\.$/);
   await runHook("claude", JSON.stringify({ session_id: "s1", transcript_path: "/t.jsonl", cwd: "/proj", hook_event_name: "Stop", last_assistant_message: "done here" }), env("claude"));
   const s = readLaunch("L1")!;
   assert.equal(s.ask?.kind, "switch");

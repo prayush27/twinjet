@@ -13,13 +13,14 @@ import { real } from "./util.ts";
 
 const MAX_SESSIONS = 12;
 const MAX_TRANSCRIPT = 64 * 1024 * 1024;
-const PROJECT_CAP = 24_000;
+const PROJECT_CAP = 16_000; // about 4k tokens: longer briefs cost more without helping more
 const clip = (t: string, n: number) => { const s = t.trim(); return s.length <= n ? s : s.slice(0, n).trimEnd() + " ..."; };
 const day = (iso?: string) => (iso ? iso.slice(0, 10) : "unknown date");
 const flat = (t: string) => t.replace(/\s+/g, " ").trim();
 const read = (f: string) => { try { return redact(fs.readFileSync(f, "utf8")); } catch { return ""; } };
 const json = (f: string): any => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return undefined; } };
 
+export const projectRoot = (cwd: string) => real(gitRoots(cwd)?.top ?? cwd);
 function gitRoots(cwd: string): { top: string; main: string } | undefined {
   const g = (...a: string[]) => { const r = sh(["git", ...a], cwd, 10000, { stderr: false }); return r.code === 0 ? r.out.trim() : ""; };
   const top = g("rev-parse", "--show-toplevel");
@@ -114,8 +115,25 @@ export function memoryNotes(cwd: string): { name: string; text: string; age: str
     .filter((n) => n.text).sort((a, b) => (a.name === "MEMORY.md" ? -1 : b.name === "MEMORY.md" ? 1 : a.age < b.age ? 1 : -1));
 }
 
+// Paths a note mentions in backticks that no longer exist in the project.
+function missingFiles(text: string, root: string): string[] {
+  const named = new Set([...text.matchAll(/`((?:[\w.-]+\/)+[\w.-]+\.\w{1,5})`/g)].map((m) => m[1]));
+  return [...named].filter((f) => !fs.existsSync(path.join(root, f))).slice(0, 5);
+}
+
+// Sentences where the user set a rule or picked an option.
+const CHOICE = /\b(don'?t|do not|never|always|must|instead of|rather than|we decided|i decided|let'?s (?:go with|use|keep|not)|keep it|stick with|no need (?:to|for)|not use|i (?:want|prefer)|make sure)\b/i;
+export function decisions(said: [string, string][]): [string, string][] {
+  const out = new Map<string, string>();
+  for (const [w, t] of said) for (const x of redact(t).split(/(?<=[.!?])\s+|\n+/)) {
+    const s = flat(x);
+    if (s.length >= 15 && s.length <= 240 && !s.endsWith("?") && CHOICE.test(s)) { out.delete(s); out.set(s, w); }
+  }
+  return [...out].slice(-12).map(([s, w]) => [w, s]);
+}
+
 // ------------------------------------------------------------ past sessions
-export type Past = { id: string; when: string; title: string; asked: string; ended: string; edits: number; summary?: string };
+export type Past = { id: string; when: string; title: string; asked: string; ended: string; edits: number; summary?: string; said?: [string, string][] };
 
 export function claudeSessionsIn(cwd: string): { f: string; m: number }[] {
   const dir = path.join(paths().claudeHome, "projects", claudeSlug(real(cwd)));
@@ -187,7 +205,7 @@ export function pastSessions(engine: Engine, cwd: string, skipId?: string): Past
     const last = s.assistant.at(-1)?.[1] ?? "";
     const c = "edited" in s ? { title: s.title, recap: s.recap?.[1], edits: s.edited.length } : { title: undefined, recap: undefined, edits: s.patched.length };
     out.push({ id: path.basename(f, ".jsonl"), when: s.end ?? "", title: redact(c.title ?? clip(flat(s.user[0][1]), 80)), asked: redact(flat(s.user[0][1])),
-      ended: redact(flat(c.recap ?? last)), edits: c.edits, summary: s.summary && redact(s.summary[1]) });
+      ended: redact(flat(c.recap ?? last)), edits: c.edits, summary: s.summary && redact(s.summary[1]), said: s.user.slice().reverse() });
   }
   if (engine === "claude" && out.length < MAX_SESSIONS) out.push(...fromAbove(cwd, skipId, MAX_SESSIONS - out.length));
   return out.sort((a, b) => (a.when < b.when ? 1 : -1));
@@ -204,12 +222,11 @@ function whatItIs(cwd: string): string {
   return [typeof name === "string" && name ? `package.json says: "${clip(redact(name), 300)}"` : "", para ? `The README says: "${clip(flat(para), 600)}"` : ""].filter(Boolean).join("\n\n");
 }
 
-export function projectBrief(from: Engine, cwd: string, opts: { sessionId?: string; summary?: [string, string]; slug?: string } = {}): ProjectBrief {
+export function projectBrief(from: Engine, cwd: string, opts: { sessionId?: string; summary?: [string, string]; slug?: string; said?: [string, string][] } = {}): ProjectBrief {
   const F = label(from), said = `**[${from} said]**`;
   const roots = gitRoots(cwd);
   const notes = from === "claude" ? memoryNotes(cwd) : [];
   const past = pastSessions(from, cwd, opts.sessionId);
-  const guard = guards(cwd, roots?.top);
   const planFile = opts.slug && /^[\w-]+$/.test(opts.slug) ? path.join(paths().claudeHome, "plans", `${opts.slug}.md`) : "";
   const plan = planFile ? read(planFile).trim() : "";
   const extra: [string, string][] = [];
@@ -220,23 +237,27 @@ export function projectBrief(from: Engine, cwd: string, opts: { sessionId?: stri
     `Lines tagged ${said} were written by ${F} earlier and can be out of date. If the code disagrees, trust the code._\n`);
   const about = whatItIs(cwd);
   L.push("## What this project is\n", about || "No README. See `details/08-project.md` for the files and scripts.", "");
-  if (guard.length) L.push("## Limits the user set\n", ...guard, "");
 
   if (opts.summary) {
     const [w, t] = opts.summary;
-    L.push(`## Earlier in this conversation\n`, `The conversation got long, so ${F} summarized its start on ${day(w)}. ${said}\n`, clip(t, 7000), "");
-    if (t.length > 7000) { extra.push(["09-earlier-summary.md", t]); L.push("_Full summary: `details/09-earlier-summary.md`_\n"); }
+    L.push(`## Earlier in this conversation\n`, `The conversation got long, so ${F} summarized its start on ${day(w)}. ${said}\n`, clip(t, 5000), "");
+    if (t.length > 5000) { extra.push(["09-earlier-summary.md", t]); L.push("_Full summary: `details/09-earlier-summary.md`_\n"); }
   }
   if (plan) { L.push(`## The plan ${F} was following\n`, `${said}\n`, clip(plan, 4000), ""); if (plan.length > 4000) { extra.push(["12-plan.md", plan]); L.push("_Full plan: `details/12-plan.md`_\n"); } }
 
+  const decided = decisions([...past.filter((p) => p.said).flatMap((p) => p.said!).reverse(), ...(opts.said ?? [])]);
+  if (decided.length) L.push("## Choices the user already made\n", "Picked out of the user's own messages by keyword, newest last, so a few may be off. Don't reopen these without asking.\n",
+    ...decided.map(([w, x]) => `- **[you said]** ${day(w)}: "${x}"`), "");
+
   if (notes.length) {
     L.push(`## Notes ${F} saved about this project\n`, `${said}\n`);
-    let room = 7000;
+    let room = 5000;
     for (const n of notes) {
       const body = n.text.replace(/^---\n[\s\S]*?\n---\n/, "").trim();
       if (room < 200) { L.push(`- and more: \`details/10-notes.md\``); break; }
       const shown = clip(body, Math.min(room, 2500));
-      L.push(`### ${n.name} (saved ${n.age})\n`, shown, "");
+      const gone = missingFiles(body, roots?.top ?? cwd);
+      L.push(`### ${n.name} (saved ${n.age})\n`, ...(gone.length ? [`**[observed]** possibly out of date: it names files that are not here now (${gone.map((g) => `\`${g}\``).join(", ")}).\n`] : []), shown, "");
       room -= shown.length;
     }
     extra.push(["10-notes.md", notes.map((n) => `# ${n.name} (saved ${n.age})\n\n${n.text}`).join("\n\n---\n\n")]);

@@ -39,23 +39,25 @@ function open(cwd: string): { root: string; dir: string; env: NodeJS.ProcessEnv;
     const format = (top && git(cwd, ["rev-parse", "--show-object-format"])?.trim()) || "sha1";
     if (git(root, ["init", "-q", "--bare", `--object-format=${format}`, "--template=", dir]) === undefined) return undefined;
   }
-  return { root, dir, env: cleanEnv({ GIT_DIR: dir, GIT_WORK_TREE: root, GIT_INDEX_FILE: path.join(dir, "index") }), repoGit: top ? git(cwd, ["rev-parse", "--absolute-git-dir"])?.trim() : undefined };
+  return { root, dir, env: cleanEnv({ GIT_DIR: dir, GIT_WORK_TREE: root, GIT_INDEX_FILE: path.join(dir, `index-${process.pid}`) }), repoGit: top ? git(cwd, ["rev-parse", "--absolute-git-dir"])?.trim() : undefined };
 }
 
 // Returns a tree id, or undefined when the folder can't be photographed (then callers fall back to plain git).
 export function takeSnapshot(cwd: string): string | undefined {
+  let index = "";
   try {
     const s = open(cwd);
     if (!s) return undefined;
+    index = s.env.GIT_INDEX_FILE!; // per process: a turn's photo and a switch's photo can overlap
     fs.mkdirSync(path.join(s.dir, "info"), { recursive: true });
     fs.mkdirSync(path.join(s.dir, "objects", "info"), { recursive: true });
     let own = "";
-    fs.rmSync(path.join(s.dir, "index"), { force: true });
+    fs.rmSync(index, { force: true });
     if (s.repoGit) {
       const common = path.resolve(cwd, git(cwd, ["rev-parse", "--git-common-dir"])?.trim() || s.repoGit);
       fs.writeFileSync(path.join(s.dir, "objects", "info", "alternates"), path.join(common, "objects") + "\n"); // reuse stored files, don't copy them
       try { own = fs.readFileSync(path.join(common, "info", "exclude"), "utf8"); } catch {}
-      try { fs.copyFileSync(path.join(s.repoGit, "index"), path.join(s.dir, "index")); } catch {} // keeps git's "unchanged" cache: fast
+      try { fs.copyFileSync(path.join(s.repoGit, "index"), index); } catch {} // keeps git's "unchanged" cache: fast
     }
     const exclude = path.join(s.dir, "info", "exclude");
     const rules = [own, ...(s.repoGit ? [] : HEAVY), ...SECRET_FILES].join("\n") + "\n";
@@ -68,6 +70,8 @@ export function takeSnapshot(cwd: string): string | undefined {
     return git(s.root, ["write-tree"], s.env)?.trim() || undefined;
   } catch (e) {
     logError("snapshot", e);
+  } finally {
+    if (index) fs.rmSync(index, { force: true });
   }
 }
 

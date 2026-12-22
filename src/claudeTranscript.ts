@@ -15,6 +15,7 @@ export type ClaudeSession = {
   summary?: [string, string]; // Claude's own summary from the last time the conversation was compacted
   recap?: [string, string]; // Claude's latest "while you were away" note
   title?: string;
+  tokens?: number; // how much the conversation holds, from its latest reply
   slug?: string; // names the plan file
 };
 
@@ -70,6 +71,9 @@ export function parseClaudeTranscript(file: string | undefined, cwd: string): Cl
         if (t && !isTwinjetPrompt(t)) s.user.push([when, t]); // Twinjet's own prompts are not the user
       }
     } else if (d.type === "assistant" && Array.isArray(content)) {
+      const u = d.message.usage;
+      const held = (u?.input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0);
+      if (held) s.tokens = held;
       for (const b of content) {
         if (!isObj(b)) continue;
         if (b.type === "text" && typeof b.text === "string" && b.text.trim()) s.assistant.push([when, b.text.trim()]);

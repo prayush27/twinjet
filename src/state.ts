@@ -5,7 +5,14 @@ import { ensureDirs, paths } from "./paths.ts";
 import type { Window } from "./tap.ts";
 import { safeName } from "./util.ts";
 
-export type Ask = { kind: "switch"; window: "5-hour" | "weekly"; pct: number; resetsAt: number } | { kind: "back" };
+export type Ask = { kind: "switch"; window: "5-hour" | "weekly"; pct: number; resetsAt: number } | { kind: "back" } | { kind: "manual" };
+export const askKey = (e: Engine, a: { window: string; resetsAt: number; pct: number }) => `${e}:${a.window}:${a.resetsAt}${a.pct >= 100 ? ":full" : ""}`;
+// The same window can report a reset time a few seconds apart, so times within half an hour count as one.
+function wasAsked(asked: string[], key: string): boolean {
+  const cut = (k: string) => { const [e, w, at, full] = k.split(":"); return { id: `${e}:${w}:${full ?? ""}`, at: Number(at) }; };
+  const k = cut(key);
+  return asked.some((a) => { const b = cut(a); return b.id === k.id && Math.abs(b.at - k.at) < 1800; });
+}
 export type LaunchState = {
   launchId: string;
   engine: Engine;
@@ -18,7 +25,8 @@ export type LaunchState = {
   turns: number;
   asked: string[];
   ask?: Ask;
-  home?: { engine: Engine; sessionId: string; resetsAt: number; previousDir: string };
+  home?: { resetsAt: number }; // when the engine the user came from is usable again
+  background?: number; // tasks still running: stopping the CLI would kill them
   updatedAt: number;
 };
 
@@ -64,7 +72,7 @@ export function dueQuestion(s: LaunchState, threshold: number, nowMs: number): A
   if (s.home && nowMs >= s.home.resetsAt * 1000 && !s.asked.includes(`back:${s.home.resetsAt}`)) return { kind: "back" };
   let best: Ask | undefined;
   for (const [window, w] of [["5-hour", s.fiveHour], ["weekly", s.sevenDay]] as const) {
-    if (!w || w.pct < threshold || w.resetsAt * 1000 <= nowMs || s.asked.includes(`${s.engine}:${window}:${w.resetsAt}`)) continue;
+    if (!w || w.pct < threshold || w.resetsAt * 1000 <= nowMs || wasAsked(s.asked, askKey(s.engine, { window, ...w }))) continue;
     // both windows full: the later reset is the one that binds
     if (!best || (best.kind === "switch" && w.resetsAt > best.resetsAt)) best = { kind: "switch", window, pct: w.pct, resetsAt: w.resetsAt };
   }

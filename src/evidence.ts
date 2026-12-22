@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { redact } from "./redact.ts";
 
 const MAX_DIFF = 60_000;
@@ -61,7 +61,7 @@ export function detectTestCommand(cwd: string): string | undefined {
 }
 
 // Async (not sync): on timeout the whole process group must be killed, or grandchildren hold the pipe open.
-export async function runTests(cwd: string, enabled: boolean, timeoutMs = 180000): Promise<{ cmd?: string; skipped?: true; code?: number | null; out?: string; secs?: number; timedOut?: boolean }> {
+export async function runTests(cwd: string, enabled: boolean, timeoutMs = 60000): Promise<{ cmd?: string; skipped?: true; code?: number | null; out?: string; secs?: number; timedOut?: boolean }> {
   const cmd = detectTestCommand(cwd);
   if (!cmd) return {};
   if (!enabled) return { cmd, skipped: true };
@@ -114,17 +114,6 @@ export function findMarkers(cwd: string, git: GitInfo): [file: string, text: str
     } catch {}
   }
   return found.slice(0, 50);
-}
-
-export function readRules(cwd: string, gitRoot?: string): [file: string, text: string][] {
-  const rules: [string, string][] = [];
-  for (const root of gitRoot && gitRoot !== cwd ? [cwd, gitRoot] : [cwd]) {
-    for (const f of ["CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md"]) {
-      const p = join(root, f);
-      try { if (existsSync(p)) rules.push([relative(cwd, p), redact(readFileSync(p, "utf8"))]); } catch {}
-    }
-  }
-  return rules;
 }
 
 export function projectFacts(cwd: string): string[] {

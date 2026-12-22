@@ -22,9 +22,17 @@ if (process.argv[2] === "tap") {
     if (process.argv[3] === "claude") for await (const c of process.stdin) payload += c;
     else payload = process.argv.length > 4 ? process.argv.at(-1)! : "";
     const { runHook } = await import("./hook.ts");
-    await runHook(process.argv[3], payload, process.env);
+    process.stdout.write(await runHook(process.argv[3], payload, process.env));
   } catch {}
   process.exitCode = 0; // a hook must never fail Claude or Codex
+} else if (process.argv[2] === "seen") {
+  try { (await import("./catchup.ts")).recordSeen(process.argv[3] ?? ""); } catch (e) { (await import("./util.ts")).logError("seen", e); }
+} else if (process.argv[2] === "install" || process.argv[2] === "uninstall") {
+  const { installCmd } = await import("./commands.ts");
+  process.exitCode = await installCmd(process.argv[2]);
+} else if (process.argv[2] === "switch") {
+  const { switchCmd } = await import("./commands.ts");
+  process.exitCode = await switchCmd(process.argv[3]);
 } else if (process.argv[2] === "status") {
   const { status } = await import("./status.ts");
   process.stdout.write(status());
@@ -37,11 +45,15 @@ if (process.argv[2] === "tap") {
 } else if (process.argv[2] === "doctor") {
   const { doctor } = await import("./status.ts");
   process.exitCode = doctor();
-} else if (process.argv.length === 3 && ["help", "--help", "-h"].includes(process.argv[2])) {
-  const { HELP } = await import("./status.ts");
-  process.stdout.write(HELP);
+} else if (process.argv[2] === "claude" || process.argv[2] === "codex") {
+  const { launch } = await import("./commands.ts");
+  process.exitCode = await launch(process.argv[2], process.argv.slice(3));
+} else if (process.argv[2] === "--version" || process.argv[2] === "-v") {
+  const { readFileSync } = await import("node:fs");
+  console.log(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
 } else {
-  // Anything that isn't a Twinjet command is a Claude launch.
-  const { runTwinjet } = await import("./session.ts");
-  process.exitCode = await runTwinjet(process.argv.slice(2));
+  const { HELP } = await import("./status.ts");
+  const known = !process.argv[2] || ["help", "--help", "-h"].includes(process.argv[2]);
+  (known ? process.stdout : process.stderr).write((known ? "" : `Unknown command: ${process.argv[2]}\n\n`) + HELP);
+  process.exitCode = known ? 0 : 1;
 }

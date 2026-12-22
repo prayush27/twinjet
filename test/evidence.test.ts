@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sh, gitInfo, detectTestCommand, runTests, findMarkers, readRules, projectFacts } from "./../src/evidence.ts";
+import { sh, gitInfo, detectTestCommand, runTests, findMarkers, projectFacts } from "./../src/evidence.ts";
+import { rulesFor as readRules } from "../src/project.ts";
+process.env.TWINJET_CLAUDE_HOME = process.env.TWINJET_CODEX_HOME = "/nonexistent";
 
 process.env.GIT_CONFIG_NOSYSTEM = "1";
 process.env.GIT_CONFIG_GLOBAL = "/dev/null";

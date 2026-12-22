@@ -71,7 +71,7 @@ export async function runTap(stdin: string, env: NodeJS.ProcessEnv): Promise<str
     }
     const d = decideAfterClaude(run, loadConfig().threshold, Date.now());
     if (d.kind === "offer-codex")
-      banner = `Twinjet: Claude at ${Math.round(d.pct)}% of its ${d.window} limit. Twinjet will offer Codex after this reply.`;
+      banner = `Twinjet: Claude at ${Math.round(d.pct)}% of its ${d.window} limit. Twinjet will ask after this reply.`;
   } catch (e) {
     logError("tap", e);
   }
