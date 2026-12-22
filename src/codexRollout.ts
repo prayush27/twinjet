@@ -12,6 +12,9 @@ export type CodexSession = {
   assistant: [string, string][];
   calls: { when: string; tool: string; input: string; output: string }[];
   patched: string[];
+  // What Codex itself recorded per command and patch, with real exit codes. Empty in older session files.
+  items: ({ when: string; command: string; exit: number | null; output: string } | { when: string; files: string[]; ok: boolean; output: string })[];
+  summary?: [string, string];
   last?: string;
   end?: string; // the last timestamped line
 };
@@ -50,7 +53,7 @@ export function findCodexSession(cwd: string, sinceMs: number): string | undefin
 }
 
 export function parseCodexRollout(file: string | undefined): CodexSession {
-  const s: CodexSession = { user: [], assistant: [], calls: [], patched: [] };
+  const s: CodexSession = { user: [], assistant: [], calls: [], patched: [], items: [] };
   if (!file) return s;
   let text: string;
   try { text = fs.readFileSync(file, "utf8"); } catch { return s; }
@@ -62,6 +65,7 @@ export function parseCodexRollout(file: string | undefined): CodexSession {
     try { d = JSON.parse(line); } catch { continue; }
     const p = d?.payload;
     if (!p || typeof p !== "object") continue;
+    if (d.type === "compacted" && typeof p.message === "string" && p.message.trim()) { s.summary = [d.timestamp ?? "", p.message.trim()]; continue; }
     const when: string = d.timestamp ?? "", typ = p.type;
     if (typeof d.timestamp === "string" && d.timestamp) s.end = d.timestamp;
     if (d.type === "response_item") {
@@ -79,6 +83,13 @@ export function parseCodexRollout(file: string | undefined): CodexSession {
         const ev = calls.get(p.call_id);
         if (ev) ev.output = textOf(p.output);
       }
+    } else if (d.type === "event_msg" && typ === "item_completed" && p.item?.type === "CommandExecution" && Array.isArray(p.item.command)) {
+      const c: string[] = p.item.command.map(String);
+      s.items.push({ when, command: c.length >= 3 && /sh$/.test(c[0]) ? c.at(-1)! : c.join(" "), exit: typeof p.item.exit_code === "number" ? p.item.exit_code : null, output: String(p.item.aggregated_output ?? "") });
+    } else if (d.type === "event_msg" && typ === "item_completed" && p.item?.type === "FileChange" && p.item.changes && typeof p.item.changes === "object") {
+      const files = Object.keys(p.item.changes);
+      s.items.push({ when, files, ok: p.item.status === "completed", output: String(p.item.stderr || p.item.stdout || "") });
+      for (const f of files) if (p.item.status === "completed" && !s.patched.includes(f)) s.patched.push(f);
     } else if (d.type === "event_msg" && typ === "task_complete" && typeof p.last_agent_message === "string") {
       s.last = p.last_agent_message;
     }

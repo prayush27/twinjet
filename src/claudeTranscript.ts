@@ -12,6 +12,10 @@ export type ClaudeSession = {
   todos: unknown[] | null;
   start?: string;
   end?: string;
+  summary?: [string, string]; // Claude's own summary from the last time the conversation was compacted
+  recap?: [string, string]; // Claude's latest "while you were away" note
+  title?: string;
+  slug?: string; // names the plan file
 };
 
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
@@ -30,13 +34,23 @@ export function parseClaudeTranscript(file: string | undefined, cwd: string): Cl
   let text: string;
   try { text = fs.readFileSync(file, "utf8"); } catch { return s; }
   const pending = new Map<string, ToolEvent>();
+  let named = false; // a title the user typed beats the automatic one
   for (const line of text.split("\n")) {
     let d: any;
     try { d = JSON.parse(line); } catch { continue; }
     if (!isObj(d) || d.isSidechain) continue; // subagent internals; the main thread has their results
     const when: string = typeof d.timestamp === "string" ? d.timestamp : "";
     if (when) { s.start ??= when; s.end = when; }
+    if (typeof d.slug === "string") s.slug = d.slug;
+    if (d.type === "custom-title" && typeof d.customTitle === "string") { s.title = d.customTitle; named = true; }
+    if (d.type === "ai-title" && typeof d.aiTitle === "string" && !named) s.title = d.aiTitle;
+    if (d.subtype === "away_summary" && typeof d.content === "string") s.recap = [when, d.content.trim()];
     const content = d.message?.content;
+    if (d.isCompactSummary) { // stored as a user message, but Claude wrote it
+      const t = typeof content === "string" ? content : Array.isArray(content) ? content.map((b) => (isObj(b) && typeof b.text === "string" ? b.text : "")).join("\n") : "";
+      if (t.trim()) s.summary = [when, t.trim()];
+      continue;
+    }
     if (d.type === "user") {
       if (Array.isArray(content)) {
         for (const b of content) {

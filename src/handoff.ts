@@ -104,7 +104,7 @@ export function fit(render: (level: number) => string, levels: number): string {
 }
 
 // ------------------------------------------------------------ sessions
-type Session = { user: [string, string][]; assistant: [string, string][]; events: ToolEvent[]; edited: string[]; todos: unknown[] | null; start?: string; end?: string; id?: string };
+type Session = { user: [string, string][]; assistant: [string, string][]; events: ToolEvent[]; edited: string[]; todos: unknown[] | null; start?: string; end?: string; id?: string; summary?: [string, string] };
 
 const lit = (x: string) => { try { return JSON.parse(`"${x}"`) as string; } catch { return x; } };
 // The shell commands inside a Codex call: `shell` args, every cmd:"..." of an `exec` script, or a
@@ -145,7 +145,7 @@ export function codexOk(out: string): boolean | null {
 function readSession(from: Engine, file: string | undefined, cwd: string): Session {
   const s = readRaw(from, file, cwd);
   const pairs = (l: [string, string][]) => l.map(([w, x]): [string, string] => [w, redact(x)]);
-  return { ...s, user: pairs(s.user), assistant: pairs(s.assistant), events: s.events.map((e) => ({ ...e, result: redact(e.result),
+  return { ...s, user: pairs(s.user), assistant: pairs(s.assistant), summary: s.summary && pairs([s.summary])[0], events: s.events.map((e) => ({ ...e, result: redact(e.result),
     input: Object.fromEntries(Object.entries(e.input).map(([k, v]) => [k, typeof v === "string" && !/path$/.test(k) ? redact(v) : v])) })) };
 }
 
@@ -158,7 +158,10 @@ function readRaw(from: Engine, file: string | undefined, cwd: string): Session {
   const assistant = c.assistant.slice();
   // the turn's final answer, when it is not already the last message
   if (c.last?.trim() && assistant.at(-1)?.[1] !== c.last.trim()) assistant.push(["", c.last.trim()]);
-  const events = c.calls.flatMap((e): ToolEvent[] => {
+  const events = c.items.length ? c.items.map((i): ToolEvent => "command" in i
+    ? { when: i.when, tool: "shell", input: { command: i.command }, ok: i.exit === null ? null : i.exit === 0, result: i.output }
+    : { when: i.when, tool: "apply_patch", input: { path: i.files.map((f) => rel(f, cwd)).join(", "), files: i.files }, ok: i.ok, result: i.output })
+  : c.calls.flatMap((e): ToolEvent[] => {
     const files = patchFiles(e.input);
     const events: ToolEvent[] = [];
     const cmds = codexCommands(e.input).filter((c) => !files.length || c !== e.input), codes = codexCodes(e.output);
@@ -184,7 +187,7 @@ function readRaw(from: Engine, file: string | undefined, cwd: string): Session {
   const edited: string[] = [];
   for (const e of events) if (Array.isArray(e.input.files) && e.ok !== false)
     for (const f of (e.input.files as string[]).map((x) => rel(x, cwd))) { if (edited.includes(f)) edited.splice(edited.indexOf(f), 1); edited.push(f); }
-  return { user: c.user, assistant, events, edited, todos: null, start, end: c.end, id: c.id };
+  return { user: c.user, assistant, events, edited, todos: null, start, end: c.end, id: c.id, summary: c.summary };
 }
 
 // One section's body out of a previous HANDOFF.md.
