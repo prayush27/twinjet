@@ -98,6 +98,16 @@ export function parseClaudeTranscript(file: string | undefined, cwd: string): Cl
 
 // Index in s.user of the last human message at or before the first event that touched cwd.
 export function taskStartIndex(s: ClaudeSession, cwd: string): number {
+  const about = touches(cwd);
+  const first = s.events.find(about);
+  if (!first) return 0;
+  let idx = 0;
+  s.user.forEach(([w], i) => { if (w && w <= first.when) idx = i; });
+  return idx;
+}
+
+// Does this tool call work on the project at cwd? True when it ran inside it or names a path in it.
+export function touches(cwd: string): (e: ToolEvent) => boolean {
   const home = os.homedir();
   const forms = [cwd];
   if (cwd === home || cwd.startsWith(home + "/")) forms.push("~" + cwd.slice(home.length));
@@ -106,9 +116,5 @@ export function taskStartIndex(s: ClaudeSession, cwd: string): number {
   const re = new RegExp("(?:" + forms.map(esc).join("|") + ")(?=[/\\s\"'\\\\]|$)");
   const root = real(cwd);
   const inside = (p?: string) => !!p && (real(p) + path.sep).startsWith(root + path.sep);
-  const first = s.events.find((e) => inside(e.cwd) || re.test(JSON.stringify(e.input)));
-  if (!first) return 0;
-  let idx = 0;
-  s.user.forEach(([w], i) => { if (w && w <= first.when) idx = i; });
-  return idx;
+  return (e) => inside(e.cwd) || re.test(JSON.stringify(e.input));
 }

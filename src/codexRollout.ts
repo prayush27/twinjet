@@ -27,29 +27,34 @@ export const patchFiles = (body: string) => [...body.matchAll(/\*\*\* (?:Update|
 
 const INJECTED = ["<environment_context>", "<user_instructions>", "<INSTRUCTIONS>", "<user_shell_command>", "# AGENTS.md instructions"];
 
+// Codex sessions started in this folder, newest first.
+export function codexSessionsIn(cwd: string, sinceMs = 0): { f: string; m: number }[] {
+  const want = real(cwd);
+  return rolloutFiles(path.join(paths().codexHome, "sessions")).filter(({ f, m }) => m >= sinceMs && startedIn(f, want));
+}
 export function findCodexSession(cwd: string, sinceMs: number): string | undefined {
   const want = real(cwd);
-  for (const { f, m } of rolloutFiles(path.join(paths().codexHome, "sessions"))) { // newest first
-    if (m < sinceMs) continue;
+  return rolloutFiles(path.join(paths().codexHome, "sessions")).find(({ f, m }) => m >= sinceMs && startedIn(f, want))?.f;
+}
+
+function startedIn(f: string, want: string): boolean {
+  try {
+    const fd = fs.openSync(f, "r");
+    const chunks: Buffer[] = [];
+    let nl = -1, got = 0;
     try {
-      const fd = fs.openSync(f, "r");
-      const chunks: Buffer[] = [];
-      let nl = -1, got = 0;
-      try {
-        while (got < 4 * 1024 * 1024 && nl < 0) { // cap 4 MB
-          const buf = Buffer.alloc(65536);
-          const n = fs.readSync(fd, buf, 0, buf.length, got);
-          if (!n) break;
-          nl = buf.subarray(0, n).indexOf(0x0a);
-          chunks.push(buf.subarray(0, nl < 0 ? n : nl));
-          got += n;
-        }
-      } finally { fs.closeSync(fd); }
-      const first = Buffer.concat(chunks).toString("utf8");
-      const meta = JSON.parse(first)?.payload;
-      if (typeof meta?.cwd === "string" && real(meta.cwd) === want) return f;
-    } catch {}
-  }
+      while (got < 4 * 1024 * 1024 && nl < 0) { // cap 4 MB
+        const buf = Buffer.alloc(65536);
+        const n = fs.readSync(fd, buf, 0, buf.length, got);
+        if (!n) break;
+        nl = buf.subarray(0, n).indexOf(0x0a);
+        chunks.push(buf.subarray(0, nl < 0 ? n : nl));
+        got += n;
+      }
+    } finally { fs.closeSync(fd); }
+    const meta = JSON.parse(Buffer.concat(chunks).toString("utf8"))?.payload;
+    return typeof meta?.cwd === "string" && real(meta.cwd) === want;
+  } catch { return false; }
 }
 
 export function parseCodexRollout(file: string | undefined): CodexSession {
