@@ -1,4 +1,4 @@
-<h1 align="center"><img src="docs/hero.svg" width="100%" alt="Twinjet. Two engines, zero downtime. A twin-engine jet: the Claude Code engine stops at its limit, the Codex engine keeps it flying, and Claude Code starts again."></h1>
+<p align="center"><img src="docs/hero.svg" width="100%" alt="Twinjet. Two engines, zero downtime. A twin-engine jet: the Claude Code engine stops at its limit, the Codex engine keeps it flying, and Claude Code starts again."></p>
 
 <p align="center">
   <b>Claude Code hits its limit. Codex keeps going in the same tab.<br>When Claude resets, you're back in the same chat, and it knows what changed.</b>
@@ -46,7 +46,7 @@ Already deep in a project? The first switch also carries your rules, Claude's sa
 ## Your code, your call
 
 - **You say yes before every switch**, and the question names the project it will share.
-- **Everything stays on your computer.** No account, no server, no telemetry.
+- **Twinjet has no server**, no account and no telemetry. A handoff is saved on your computer and read only by the AI you switch to.
 - **Only the official `claude` and `codex` run.** Twinjet never reads your login and never gets around a limit.
 - **Your git and settings aren't touched.** If Twinjet is ever missing, `claude` and `codex` still start.
 - **Secrets are redacted** by pattern, so an unusual one can slip through. Look first with `twinjet handoff --preview`.
