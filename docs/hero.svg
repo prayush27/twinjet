@@ -3,7 +3,7 @@
 .sky{animation:sky 18s linear infinite}.sun{animation:sun 18s linear infinite}.stars,.nav{animation:night 18s linear infinite}
 .cl{animation:drift 60s linear infinite}.clo{animation:clo 18s linear infinite}.bob{animation:bob 9s ease-in-out infinite;transform-origin:800px 312px}
 .L{animation:l 18s infinite}.R{animation:r 18s infinite}.tl{animation:tl 18s linear infinite}.tr{animation:tr 18s linear infinite}.lim{opacity:0;animation:lim 18s linear infinite}
-@keyframes sky{0%,24%{fill:#86c5ea}33%{fill:#f6b26b}43%,68%{fill:#1b2f5e}77%{fill:#f5b7a0}86%,100%{fill:#86c5ea}}
+@keyframes sky{0%,24%{fill:#86c5ea}32%{fill:#f6b26b}37%{fill:#b5688f}44%,67%{fill:#1b2f5e}72%{fill:#8d6aa6}78%{fill:#f5b7a0}86%,100%{fill:#86c5ea}}
 @keyframes sun{0%,22%{transform:none;animation-timing-function:cubic-bezier(.45,0,.75,.6)}42%{transform:translateY(570px)}68%{transform:translateY(570px);animation-timing-function:cubic-bezier(.25,.5,.4,1)}88%,100%{transform:none}}
 @keyframes night{0%,34%{opacity:0}44%,67%{opacity:1}75%,100%{opacity:0}}
 @keyframes clo{0%,26%{opacity:.75}44%,68%{opacity:.1}84%,100%{opacity:.75}}
