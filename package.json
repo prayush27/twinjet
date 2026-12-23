@@ -34,7 +34,7 @@
   },
   "scripts": {
     "build": "tsc",
-    "prepare": "tsc",
+    "prepack": "tsc",
     "test": "node --test test/"
   },
   "devDependencies": {
