@@ -1,16 +1,24 @@
-<p align="center"><img src="docs/hero.svg" width="100%" alt="Twinjet. Two engines, zero downtime. A twin-engine jet: the Claude Code engine stops at its limit, the Codex engine keeps it flying, and Claude Code starts again."></p>
+<p align="center"><img src="docs/hero.svg" width="100%" alt="Twinjet. Two engines, zero downtime. A twin-engine jet over the sea. At sunset the Claude Code engine reaches its limit and the Codex engine takes over; at sunrise the Claude Code engine starts again."></p>
 
-<p align="center">
-  <b>Claude Code hits its limit. Codex keeps going in the same tab.<br>When Claude resets, you're back in the same chat, and it knows what changed.</b>
-</p>
+<h3 align="center">Hit your Claude Code limit? Keep working in Codex, then come right back.</h3>
 
 <p align="center">
   <a href="#install">Install</a> &nbsp;·&nbsp; <a href="docs/how-it-works.md">How it works</a> &nbsp;·&nbsp; <a href="#your-code-your-call">Privacy</a> &nbsp;·&nbsp; <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
+Claude Code and Codex are AI tools that write code with you in the terminal. Each has a usage limit, and when you hit it you have to stop and wait, often in the middle of something.
+
+**Twinjet lets one take over when the other runs out.** No copying, no explaining your project again.
+
+1. **Claude is about to run out.** Twinjet waits for it to finish its reply, then asks if you want to switch.
+2. **You say yes.** Codex opens in the same terminal tab, already knowing what you were doing.
+3. **Claude's limit resets.** You go back to the same Claude chat, and it's told everything that changed.
+
+It works the other way round too.
+
 ![A terminal recording. Claude Code nears its limit, Twinjet asks, Codex continues in the same tab, then the same Claude chat picks up again and says what changed.](docs/demo.gif)
 
-<sub>Real Claude Code and Codex, sped up while they work. The 96% and the reset were simulated.</sub>
+<sub>Real Claude Code and Codex, sped up and trimmed. The 96% and the reset were simulated.</sub>
 
 ## Install
 
@@ -24,15 +32,15 @@ Open a new terminal and use `claude` or `codex` like you always do. That's it.
 
 <sub>Needs macOS or Linux, Node 22.18+, git, and both CLIs signed in with a subscription. To update, run the first two lines again. To undo everything, run `twinjet uninstall`.</sub>
 
-## It's a round trip
+## What each one gets told
 
-Getting to Codex is the easy half. Twinjet also brings you home: your original Claude chat reopens, and it's told what happened while it was away.
+On every switch, Twinjet hands over a short brief: what you asked for, what changed, and whether the tests pass. This is what it looked like in the recording above.
 
-![Two boarding passes. Claude Code to Codex: what you asked for, the changed file seen in git, and tests that passed with exit code 0. Codex to Claude Code: what you told Codex, the file that changed while you were away, and tests that passed with exit code 0.](docs/round-trip.svg)
+![What each one was told. Claude Code to Codex: what you asked for, the changed file seen in git, and tests that really ran and passed. Codex to Claude Code: what you told Codex, the file that changed while you were away, and tests that really ran and passed.](docs/round-trip.svg)
 
-**No AI writes the handoff.** It's built from your git, your files, your messages and real exit codes, so it still works at 100% of your limit. Every line says where it came from, and a claim is never shown as a fact.
+**No AI writes the brief.** It comes from your own messages, your files and real test results, and it uses none of your limit. Every line says where it came from, and anything an AI only claimed is marked as a claim.
 
-Already deep in a project? The first switch also carries your rules, Claude's saved notes and the choices you've made. [See how it works.](docs/how-it-works.md)
+**Already in the middle of a project?** The first switch also brings your rules, Claude's saved notes and the choices you've already made. [See how it works.](docs/how-it-works.md)
 
 ## Why not just switch by hand?
 
@@ -80,7 +88,11 @@ You mostly won't need these.
 
 This is v0.2. It has been tested on macOS and Linux, but it's new, so [tell me](https://github.com/prayush27/twinjet/issues) when something goes wrong. One thing to know now: text you typed but didn't send is lost when Twinjet asks. [More details](docs/how-it-works.md#good-to-know)
 
+## License
+
+[MIT](LICENSE) © 2026 [Prayush Desai](https://prayushdesai.com)
+
 <p align="center"><sub>
   <a href="https://github.com/prayush27/twinjet/actions/workflows/test.yml"><img src="https://github.com/prayush27/twinjet/actions/workflows/test.yml/badge.svg" alt="Test status"></a><br>
-  <a href="LICENSE">MIT</a>. An independent project, not made or endorsed by Anthropic or OpenAI.
+  An independent project, not made or endorsed by Anthropic or OpenAI.
 </sub></p>
