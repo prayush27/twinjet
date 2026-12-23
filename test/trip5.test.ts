@@ -37,3 +37,11 @@ test("Claude may read this handoff without asking, and nothing else is opened up
   const plain = await world().go("claude", [{ exitAfter: 0 }]);
   assert.equal(JSON.parse(val(plain.calls[0], "--settings")).permissions, undefined);
 });
+
+test("Codex naming the conversation in the background is not the end of its reply", async () => {
+  const w = world();
+  // Claude has already reset, so a wrongly counted turn would ask to go back right away
+  const r = await w.go("claude", [{ user: "Build", pct: 96, resetIn: 2 }, { user: "go", wait: 2000, titleGap: 3000, edit: ["b.js", "codex\n"] }, { exitAfter: 0 }], "yy");
+  assert.deepEqual(r.calls.map((c) => c.cmd), ["claude", "codex", "claude"]);
+  assert.match(packIn(r.calls[2].argv.at(-1)!), /edited by Codex: `b\.js`/);
+});

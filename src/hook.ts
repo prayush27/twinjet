@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { loadConfig } from "./config.ts";
-import { codexLimits, findCodexRolloutById } from "./codexRollout.ts";
+import { codexLimits, findCodexRolloutById, isUserThread } from "./codexRollout.ts";
 import type { Engine } from "./engines.ts";
 import fs from "node:fs";
 import { dueQuestion, updateLaunch, withClaudeUsage, type LaunchState } from "./state.ts";
@@ -70,11 +70,12 @@ export async function runHook(engine: Engine, payload: string, env: NodeJS.Proce
     } else {
       const thread = typeof d["thread-id"] === "string" ? d["thread-id"] : undefined;
       const file = thread ? findCodexRolloutById(thread) : undefined;
+      if (!isUserThread(file)) return ""; // the user's own reply is still running
       const lim = codexLimits(file);
       turn = (s) => ({
         ...s,
         sessionId: thread ?? s.sessionId,
-        transcriptPath: file ?? s.transcriptPath,
+        transcriptPath: file,
         lastMessage: typeof d["last-assistant-message"] === "string" ? d["last-assistant-message"] : s.lastMessage,
         fiveHour: lim.fiveHour ?? s.fiveHour,
         sevenDay: lim.sevenDay ?? s.sevenDay,

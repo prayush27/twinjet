@@ -39,6 +39,10 @@ if (cmd === "claude") {
 } else {
   line(e.FAKE_LOG, log);
   if (step.wait) nap(step.wait);
+  const notify = argv.find((a) => a.startsWith("notify="));
+  const done = (thread, text) => { if (notify) { const [bin, ...rest] = JSON.parse(notify.slice(7)); spawnSync(bin, [...rest, JSON.stringify({ type: "agent-turn-complete", "thread-id": thread, cwd, "last-assistant-message": text })]); } };
+  // The real Codex names each conversation in a hidden side thread, which reports a finished turn while the first reply is still running.
+  if (!argv.includes("resume")) { done(randomUUID(), '{"title":"x"}'); nap(step.titleGap ?? 0); }
   const id = argv.includes("resume") ? argv[argv.indexOf("resume") + 1] : randomUUID();
   const dir = path.join(e.TWINJET_CODEX_HOME, "sessions", "2026", "01", "01");
   const file = path.join(dir, `rollout-2026-01-01T00-00-00-${id}.jsonl`);
@@ -49,8 +53,7 @@ if (cmd === "claude") {
     if (abs) line(file, { type: "event_msg", timestamp: now(), payload: { type: "item_completed", item: { type: "FileChange", status: "completed", changes: { [abs]: { type: "update" } } } } });
     line(file, { type: "response_item", timestamp: now(), payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: step.say ?? "done" }] } });
     line(file, { type: "event_msg", timestamp: now(), payload: { type: "token_count", rate_limits: { primary: { used_percent: step.pct ?? 1, window_minutes: 10080, resets_at: reset }, secondary: null } } });
-    const notify = argv.find((a) => a.startsWith("notify="));
-    if (notify) { const [bin, ...rest] = JSON.parse(notify.slice(7)); spawnSync(bin, [...rest, JSON.stringify({ type: "agent-turn-complete", "thread-id": id, cwd, "last-assistant-message": step.say ?? "done" })]); }
+    done(id, step.say ?? "done");
   }
 }
 if (step.exitAfter !== undefined) setTimeout(() => process.exit(step.exit ?? 0), step.exitAfter);

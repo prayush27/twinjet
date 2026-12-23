@@ -38,7 +38,8 @@ export function findCodexSession(cwd: string, sinceMs: number): string | undefin
   return rolloutFiles(path.join(paths().codexHome, "sessions")).find(({ f, m }) => m >= sinceMs && startedIn(f, want))?.f;
 }
 
-function startedIn(f: string, want: string): boolean {
+// The first line of a session file says where and how it was started.
+function metaOf(f: string): any {
   try {
     const fd = fs.openSync(f, "r");
     const chunks: Buffer[] = [];
@@ -53,9 +54,15 @@ function startedIn(f: string, want: string): boolean {
         got += n;
       }
     } finally { fs.closeSync(fd); }
-    const meta = JSON.parse(Buffer.concat(chunks).toString("utf8"))?.payload;
-    return typeof meta?.cwd === "string" && samePlace(meta.cwd, want);
-  } catch { return false; }
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"))?.payload;
+  } catch { return undefined; }
+}
+// Codex also runs threads of its own: subagents, and one that only names the conversation (that one has no file).
+const isSide = (meta: any) => !!meta?.parent_thread_id || (!!meta?.source && typeof meta.source === "object");
+export const isUserThread = (f: string | undefined): f is string => !!f && !isSide(metaOf(f));
+function startedIn(f: string, want: string): boolean {
+  const meta = metaOf(f);
+  return typeof meta?.cwd === "string" && !isSide(meta) && samePlace(meta.cwd, want);
 }
 
 export function parseCodexRollout(file: string | undefined): CodexSession {
