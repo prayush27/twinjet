@@ -1,19 +1,24 @@
 # Twinjet
 
-**Two engines. Zero downtime.**
+**Two engines. Zero downtime.** &nbsp;[![test](https://github.com/prayush27/twinjet/actions/workflows/test.yml/badge.svg)](https://github.com/prayush27/twinjet/actions/workflows/test.yml)
 
 Hit your Claude Code limit? Keep going in Codex, in the same terminal tab, without explaining anything again. When Claude resets, go back to the same Claude conversation, and it already knows what changed. It works the other way round too.
 
+![Claude Code reaches its limit, Codex continues in the same tab, then the same Claude conversation picks up again](docs/demo.gif)
+
+<sub>Real Claude Code and Codex, sped up while they work. The 96% and the reset were simulated.</sub>
+
 ## Install
 
-Twinjet isn't on npm yet. From a clone:
-
 ```sh
-npm install && npm run build && npm link
+curl -fLO https://github.com/prayush27/twinjet/releases/latest/download/twinjet.tgz
+npm install -g ./twinjet.tgz
 twinjet install
 ```
 
-Open a new terminal and use `claude` or `codex` as you always do.
+Open a new terminal and use `claude` or `codex` as you always do. To update, run the first two lines again.
+
+You need macOS or Linux, Node 22.18 or newer, git, and both CLIs signed in with a subscription (a Claude plan and a ChatGPT plan). With an API key there is no usage limit to watch, but `twinjet switch` still works.
 
 `twinjet install` adds one small block to your shell's startup file, and `twinjet uninstall` takes it out. If Twinjet is ever missing, `claude` and `codex` still start normally.
 
@@ -38,7 +43,7 @@ To switch whenever you like, run `twinjet switch`. Inside Claude Code, type `! t
 
 **Coming back.** Twinjet takes a snapshot of your files whenever an engine finishes a reply. When you return, it compares that snapshot with your files now. Claude gets the exact changes since it left, even if nothing was committed, and its own unfinished edits aren't mixed in. It is also told:
 
-- what you said to Codex while it was away
+- what you told Codex while it was away
 - which files it remembers wrongly and must read again
 - which tests passed, and whether the code changed after they ran
 
@@ -66,11 +71,13 @@ If you start Claude in your home folder and work on several projects, Twinjet ta
 
 ## Privacy and safety
 
-- You say yes before every switch. Nothing runs unattended.
+- You say yes before every switch, and the question names the project it will share.
+- When you say yes, Twinjet runs your project's own tests (up to a minute) so the handoff shows real results.
 - Twinjet starts the official `claude` and `codex` and never reads your login. It doesn't add accounts or get around limits.
 - Keys, tokens and passwords are redacted, and files like `.env` are left out of snapshots. Redaction works by pattern, so it can miss an unusual secret.
 - Everything stays in `~/.twinjet` on your computer, readable only by you, and is deleted after 30 days. There is no telemetry.
-- Your project's git, and both tools' settings, are never changed.
+- Your project's git, and both tools' settings, are never changed. Claude may read the handoff files without asking, for that session only.
+- Your home folder is never treated as a project, so chats you had there about other things stay out.
 
 ## Commands
 
@@ -90,7 +97,14 @@ If you start Claude in your home folder and work on several projects, Twinjet ta
 - Text you typed but didn't send is lost when Twinjet asks.
 - If Claude has a background task running, such as a dev server, Twinjet waits, because stopping Claude would stop the task. It asks anyway once the limit is fully used.
 - If you pass your own `--settings` to Claude, Twinjet steps aside.
-- It needs macOS or Linux, Node 22.18 or newer, git, and both CLIs signed in.
+- Twinjet reads the session files of both tools, and their formats can change. If something looks off after an update, run `twinjet doctor` and open an issue.
+- Claude's `autoMemoryDirectory` setting isn't supported yet: those notes are left out.
+
+## Contributing
+
+Bug reports from real use help most. See [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md) for anything private.
+
+Twinjet is an independent project. It is not made or endorsed by Anthropic or OpenAI.
 
 ## License
 

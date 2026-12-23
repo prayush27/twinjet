@@ -207,7 +207,7 @@ export async function runEngine(first: Engine, argv: string[], io: Io = {}, star
           if (!s || s.busy || s.updatedAt === refused) return;
           // Claude reports its usage a moment after the reply ends, so look again shortly after the hook did.
           // Never later than that: a question must not appear while the user is typing.
-          if (!s.ask && s.turns && Date.now() - s.updatedAt < 10_000) { const a = dueQuestion(s, threshold, s.updatedAt); if (a) late = { turn: s.updatedAt, ask: a }; }
+          if (!s.ask && s.turns && Date.now() - s.updatedAt < 10_000) { const a = dueQuestion(s, threshold, s.updatedAt); if (a?.kind === "switch") late = { turn: s.updatedAt, ask: a }; }
           const due = s.ask ?? (late?.turn === s.updatedAt ? late.ask : undefined);
           if (!due) return;
           busy = true;
