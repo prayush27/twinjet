@@ -7,7 +7,7 @@ import { codexSessionsIn, findCodexRolloutById, parseCodexRollout } from "./code
 import { other, type Engine } from "./engines.ts";
 import { allLedgers, readLedger, updateLedger, type Home, type Ledger, type Seen } from "./ledger.ts";
 import { paths } from "./paths.ts";
-import { claudeSessionsIn, claudeSlug, pastSessions, projectRoot, memoryNotes, startCwd, workFolder } from "./project.ts";
+import { claudeSessionsIn, claudeSlug, pastSessions, projectRoot, memoryNotes, notAProject, startCwd, workFolder } from "./project.ts";
 import { takeSnapshot } from "./snapshot.ts";
 import { readLaunch } from "./state.ts";
 import { real } from "./util.ts";
@@ -43,7 +43,7 @@ export type News = { kind: "first" | "news"; from: Engine; sessionPath?: string;
 // What `e` is missing about the project at root, or undefined when it is up to date.
 export function newsFor(e: Engine, root: string, l: Ledger = readLedger(root)): News | undefined {
   const o = other(e);
-  if (l.share[e] === false) return undefined;
+  if (l.share[e] === false || notAProject(root)) return undefined;
   const mine = l.seen[e], theirs = l.seen[o];
   const native = newest(e, root), theirNative = newest(o, root);
   const theirLast = Math.max(theirs?.at ?? 0, theirNative?.m ?? 0);

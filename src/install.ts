@@ -13,10 +13,15 @@ const fish = [OPEN, "# Remove with: twinjet uninstall", ...["claude", "codex"].m
 
 export type Rc = { file: string; block: string };
 const home = (env: NodeJS.ProcessEnv) => env.HOME || os.homedir();
+// On a Mac, bash reads only the first of these that exists, so creating a new one could hide the user's own.
+function bashFile(h: string): string {
+  const names = process.platform === "darwin" ? [".bash_profile", ".bash_login", ".profile"] : [".bashrc"];
+  return path.join(h, names.find((n) => fs.existsSync(path.join(h, n))) ?? names[0]);
+}
 export function rcFor(env: NodeJS.ProcessEnv): Rc | undefined {
   const sh = path.basename(env.SHELL ?? "");
   if (sh === "zsh") return { file: path.join(env.ZDOTDIR || home(env), ".zshrc"), block: posix };
-  if (sh === "bash") return { file: path.join(home(env), process.platform === "darwin" ? ".bash_profile" : ".bashrc"), block: posix };
+  if (sh === "bash") return { file: bashFile(home(env)), block: posix };
   if (sh === "fish") return { file: path.join(env.XDG_CONFIG_HOME || path.join(home(env), ".config"), "fish", "config.fish"), block: fish };
 }
 // latin1 keeps every byte as it was, whatever the file's encoding
@@ -42,7 +47,8 @@ export function install(rc: Rc): void {
 export function uninstall(rc: Rc): boolean {
   const text = read(rc.file);
   if (!BLOCK.test(text)) return false;
-  save(rc.file, text.replace(BLOCK, ""));
+  // lines added after the block must not join the line before it
+  save(rc.file, text.replace(BLOCK, (m, at: number) => (at > 0 && text[at - 1] !== "\n" && at + m.length < text.length ? "\n" : "")));
   return true;
 }
 // An alias wins over a function, so an existing one would hide Twinjet.

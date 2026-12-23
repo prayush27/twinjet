@@ -5,7 +5,7 @@ import path from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { runEngine } from "../../src/session.ts";
 import { real } from "../../src/util.ts";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 
 export const BIN = path.resolve(import.meta.dirname);
 // Hermetic PATH: fake claude/codex first, node symlinked in (they use env node), never the real claude/codex dirs.
@@ -42,6 +42,11 @@ export function world() {
     const left = answers.split("");
     const out = new Writable({ write(c, e, cb) { s.out.write(c, e); if (/\[(y\/n|1\/2)\]/.test(String(c))) { const a = left.shift(); if (a) input.write(a + "\n"); else input.end(); } cb(); } });
     const code = await runEngine(first, o.argv ?? [], { input, output: out, pollMs: 50, settleMs: 100, env: { PATH: o.path ?? `${BIN}:${NODE_DIR}:/usr/bin:/bin`, HOME: root, ...homes, FAKE_LOG: log, FAKE_PLAN: JSON.stringify(plan) } }, o.start);
+    // The logbook entry is written by a detached process: let it finish, or it lands in the middle of the next step.
+    for (const f of fs.existsSync(path.join(homes.TWINJET_HOME, "runs")) ? fs.readdirSync(path.join(homes.TWINJET_HOME, "runs")) : []) {
+      const id = f.match(/^launch-(.{36})\.json$/)?.[1];
+      while (id && spawnSync("pgrep", ["-f", `seen ${id}`]).status === 0) await new Promise((r) => setTimeout(r, 50));
+    }
     const calls: { cmd: string; argv: string[]; cwd: string; context?: string }[] = fs.readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
     return { code, text: s.text(), calls, left: left.join("") };
   };

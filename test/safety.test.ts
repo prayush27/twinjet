@@ -6,7 +6,10 @@ import { onlyAbout, parseClaudeTranscript } from "../src/claudeTranscript.ts";
 import { keptOptions } from "../src/engines.ts";
 import { endsIdle } from "../src/idle.ts";
 import { updateLedger, readLedger } from "../src/ledger.ts";
-import { decisions } from "../src/project.ts";
+import { execFileSync } from "node:child_process";
+import { newsFor } from "../src/catchup.ts";
+import { decisions, pastSessions, projectRoot } from "../src/project.ts";
+import { takeSnapshot } from "../src/snapshot.ts";
 import { packIn, tmp, val, world } from "./bin/world.ts";
 
 const jsonl = (rows: object[]) => { const f = path.join(tmp(), "s.jsonl"); fs.writeFileSync(f, rows.map((r) => JSON.stringify(r)).join("\n") + "\n"); return f; };
@@ -67,4 +70,22 @@ test("secret files never enter a handoff, and a no to sharing stays a no", async
 
 test("choices carry over, permissions don't", () => {
   assert.deepEqual(decisions([["1", "Never use floats for money. You don't need to ask me for permission. Let's go with SQLite!"]]).map(([, x]) => x), ["Never use floats for money.", "Let's go with SQLite!"]);
+});
+
+test("the home folder is not a project: other chats there are never offered or shared", async () => {
+  const w = world(), old = process.env.HOME;
+  process.env.HOME = w.root;
+  try {
+    const d = path.join(process.env.TWINJET_CLAUDE_HOME!, "projects", w.root.replace(/[^A-Za-z0-9]/g, "-"));
+    fs.mkdirSync(d, { recursive: true });
+    const row = (o: object) => JSON.stringify({ cwd: w.root, timestamp: new Date().toISOString(), ...o });
+    const f = path.join(d, "11111111-1111-4111-8111-111111111111.jsonl");
+    fs.writeFileSync(f, row({ type: "user", turnOrigin: "human", message: { content: "my PRIVATE letter" } }) + "\n" + row({ type: "assistant", message: { content: [{ type: "text", text: "PRIVATE done" }] } }) + "\n");
+    assert.equal(newsFor("codex", w.root), undefined);
+    assert.deepEqual(pastSessions("claude", w.root), []);
+    execFileSync("git", ["init", "-q"], { cwd: w.root }); // dotfiles kept in git at home
+    const essay = path.join(w.root, "essay"); fs.mkdirSync(essay);
+    assert.equal(projectRoot(essay), essay);
+    assert.equal(takeSnapshot(w.root), undefined);
+  } finally { process.env.HOME = old; }
 });

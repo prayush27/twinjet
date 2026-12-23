@@ -21,10 +21,12 @@ const read = (f: string) => { try { return redact(fs.readFileSync(f, "utf8")); }
 const json = (f: string): any => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return undefined; } };
 
 export const projectRoot = (cwd: string) => real(gitRoots(cwd)?.top ?? cwd);
+// The home folder, or one above it, is where chats about everything pile up. It is never one project.
+export const notAProject = (dir: string) => inside(real(os.homedir()), real(dir));
 function gitRoots(cwd: string): { top: string; main: string } | undefined {
   const g = (...a: string[]) => { const r = sh(["git", ...a], cwd, 10000, { stderr: false }); return r.code === 0 ? r.out.trim() : ""; };
   const top = g("rev-parse", "--show-toplevel");
-  if (!top) return undefined;
+  if (!top || notAProject(top)) return undefined; // a home folder kept in git (dotfiles) is not the project
   const common = path.resolve(cwd, g("rev-parse", "--git-common-dir") || ".git");
   return { top, main: path.basename(common) === ".git" ? path.dirname(common) : top }; // a worktree shares its main checkout's memory
 }
@@ -103,7 +105,7 @@ export function guards(cwd: string, root?: string): string[] {
 export function memoryNotes(cwd: string): { name: string; text: string; age: string }[] {
   const roots = gitRoots(cwd);
   const root = real(roots?.main ?? cwd);
-  if (root === real(os.homedir())) return []; // notes filed under the home folder are about everything, not one project
+  if (notAProject(root)) return []; // notes filed under the home folder are about everything, not one project
   const custom = json(path.join(paths().claudeHome, "settings.json"))?.autoMemoryDirectory;
   if (typeof custom === "string") return []; // shortcut: one custom folder can mix projects; support it when someone asks
   const dir = path.join(paths().claudeHome, "projects", claudeSlug(root), "memory");
@@ -216,6 +218,7 @@ export function workFolder(s: Pick<ClaudeSession, "events">, cwd: string): strin
 
 export function pastSessions(engine: Engine, cwd: string, skipId?: string): Past[] {
   const out: Past[] = [];
+  if (notAProject(cwd)) return out;
   for (const { f } of (engine === "claude" ? claudeSessionsIn(cwd) : codexSessionsIn(cwd)).slice(0, MAX_SESSIONS * 3)) {
     if (out.length >= MAX_SESSIONS) break;
     if (skipId && f.includes(skipId)) continue;
@@ -267,7 +270,7 @@ export function projectBrief(from: Engine, cwd: string, opts: { sessionId?: stri
 
   const decided = decisions([...past.filter((p) => p.said).flatMap((p) => p.said!).reverse(), ...(opts.said ?? [])]);
   if (decided.length) L.push("## Choices the user already made\n", "Picked out of the user's own messages by keyword, newest last, so a few may be off. Don't reopen these without asking.\n",
-    ...decided.map(([w, x]) => `- **[you said]** ${day(w)}: "${x}"`), "");
+    ...decided.map(([w, x]) => `- **[user said]** ${day(w)}: "${x}"`), "");
 
   if (notes.length) {
     L.push(`## Notes ${F} saved about this project\n`, `${said}\n`);
@@ -288,9 +291,9 @@ export function projectBrief(from: Engine, cwd: string, opts: { sessionId?: stri
     L.push(`## Earlier ${F} sessions here, newest first\n`);
     past.forEach((s, i) => {
       L.push(`- **${day(s.when)}: ${clip(s.title, 100)}** (${s.edits} file${s.edits === 1 ? "" : "s"} edited)`);
-      if (i < 6) L.push(`  - **[you said]** first: "${clip(s.asked, 220)}"`, ...(s.ended ? [`  - ${said} at the end: "${clip(s.ended, 320)}"`] : []));
+      if (i < 6) L.push(`  - **[user said]** first: "${clip(s.asked, 220)}"`, ...(s.ended ? [`  - ${said} at the end: "${clip(s.ended, 320)}"`] : []));
     });
-    extra.push(["11-past-sessions.md", past.map((s) => `# ${day(s.when)}: ${s.title}\n\nSession ${s.id}\n\n**You asked first:** ${s.asked}\n\n**${F} at the end:** ${s.ended}${s.summary ? `\n\n**${F}'s own summary:**\n\n${s.summary}` : ""}`).join("\n\n---\n\n")]);
+    extra.push(["11-past-sessions.md", past.map((s) => `# ${day(s.when)}: ${s.title}\n\nSession ${s.id}\n\n**The user asked first:** ${s.asked}\n\n**${F} at the end:** ${s.ended}${s.summary ? `\n\n**${F}'s own summary:**\n\n${s.summary}` : ""}`).join("\n\n---\n\n")]);
     L.push("\n_More on each: `details/11-past-sessions.md`_\n");
   }
 

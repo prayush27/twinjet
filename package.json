@@ -1,6 +1,25 @@
 {
   "name": "twinjet",
   "version": "0.2.0",
+  "description": "Hit your Claude Code limit? Keep going in Codex, in the same terminal tab, and come back to the same conversation when it resets.",
+  "keywords": [
+    "claude-code",
+    "codex",
+    "cli",
+    "ai-agents",
+    "handoff",
+    "usage-limits"
+  ],
+  "homepage": "https://github.com/prayush27/twinjet#readme",
+  "bugs": "https://github.com/prayush27/twinjet/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/prayush27/twinjet.git"
+  },
+  "os": [
+    "darwin",
+    "linux"
+  ],
   "license": "MIT",
   "files": [
     "dist",
@@ -15,8 +34,8 @@
   },
   "scripts": {
     "build": "tsc",
-    "test": "node --test test/",
-    "prepublishOnly": "npm run build"
+    "prepare": "tsc",
+    "test": "node --test test/"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

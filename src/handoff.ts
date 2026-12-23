@@ -264,7 +264,7 @@ export async function buildHandoff(opts: {
   const W = (name: string, text: string) => write(path.join(det, name), text);
 
   // ---- detail pack
-  W("01-your-messages.md", `# Every message you typed to ${F} (word for word)\n\n` +
+  W("01-user-messages.md", `# Every message the user typed to ${F} (word for word)\n\n` +
     t.user.map(([w, x], i) => `### ${i + 1}. ${ts(w)}\n${x}`).join("\n\n") + "\n");
   W(`02-${from}-latest.md`, `# ${F}'s last 8 messages (word for word; claims, not proof)\n\n` +
     t.assistant.slice(-8).map(([w, x]) => `### ${ts(w)}\n${x}`).join("\n\n---\n\n") + "\n");
@@ -314,7 +314,7 @@ export async function buildHandoff(opts: {
     const told = t.user.filter(([w]) => !w || Date.parse(w) >= opts.since!.at);
     if (told.length) {
       A.push(`What the user told ${F}, newest last. These are newer than your own plan, so they win where they differ:\n`);
-      for (const [w, x] of told.slice(level >= 2 ? -5 : -12)) A.push(`- **[you said]** ${ts(w)}: "${clip(x.replace(/\s+/g, " "), 300)}"`);
+      for (const [w, x] of told.slice(level >= 2 ? -5 : -12)) A.push(`- **[user said]** ${ts(w)}: "${clip(x.replace(/\s+/g, " "), 300)}"`);
       A.push("");
     }
     if (!away) return [...A, `- Twinjet has no snapshot from when you left, so it can't separate new changes from old ones. Compare with \`details/04-changes.diff\` and \`details/05-git.md\`.\n`];
@@ -353,23 +353,23 @@ export async function buildHandoff(opts: {
       L.push("## 1. The goal (from the previous handoff)\n");
       L.push(fromPrevious(section(previous, "1. The goal"), opts.previousDir) || `(see \`${opts.previousDir}/HANDOFF.md\`)`);
       if (t.user.length && !opts.since) {
-        L.push(`\n**[you said]** to ${F} while you were away:`);
+        L.push(`\n**[user said]** to ${F} while you were away:`);
         for (const [w, x] of t.user.slice(-8)) L.push(`- ${ts(w)}: "${clip(x, 300)}"`.replace(/\n/g, " "));
       }
     } else if (taskUsers.length) {
       L.push("## 1. The goal\n");
-      L.push(`**[you said]** the message that started this task (${ts(taskUsers[0][0])}):\n` + quote(clip(taskUsers[0][1], 1200)));
+      L.push(`**[user said]** the message that started this task (${ts(taskUsers[0][0])}):\n` + quote(clip(taskUsers[0][1], 1200)));
       const middle = taskUsers.slice(1, -1);
       if (middle.length) {
-        L.push("\n**[you said]** along the way (oldest first):");
+        L.push("\n**[user said]** along the way (oldest first):");
         for (const [w, x] of middle.slice(-8)) L.push(`- ${ts(w)}: "${clip(x, 220)}"`.replace(/\n/g, " "));
       }
       if (taskUsers.length > 1) {
         const [w, x] = taskUsers[taskUsers.length - 1];
-        L.push(`\n**[you said]** most recent message, the current request (${ts(w)}):\n` + quote(clip(x, 1200)));
+        L.push(`\n**[user said]** most recent message, the current request (${ts(w)}):\n` + quote(clip(x, 1200)));
       }
-    } else L.push("## 1. The goal\n", `- No messages were found in ${F}'s session file. Ask the user what the task is.`);
-    L.push(`\n_All ${t.user.length} of your messages, word for word: \`details/01-your-messages.md\`_\n`);
+    } else L.push("## 1. The goal\n", opts.toSessionId ? `- The user asked ${F} for nothing new. The goal in your own conversation still stands.` : `- No messages were found in ${F}'s session file. Ask the user what the task is.`);
+    if (t.user.length) L.push(`\n_${t.user.length === 1 ? "The user's 1 message" : `All ${t.user.length} of the user's messages`}, word for word: \`details/01-user-messages.md\`_\n`);
 
     L.push("## 2. Done\n");
     const D: string[] = [];
@@ -459,7 +459,7 @@ export async function buildHandoff(opts: {
     L.push(`\`PROJECT.md\` (next to this file) is what ${F} knew about the whole project: ${brief.has.notes} saved note(s), ${brief.has.sessions} earlier session(s)${brief.has.plan ? ", its plan" : ""}. ` +
       (opts.knowsProject ? "You read a version of it before; open it only if you need it." : "Read it once before you start.") + "\n");
     L.push("| file | what |\n|---|---|");
-    L.push(`| \`details/01-your-messages.md\` | all ${t.user.length} messages you typed |`);
+    L.push(`| \`details/01-user-messages.md\` | all ${t.user.length} messages from the user |`);
     L.push(`| \`details/02-${from}-latest.md\` | ${F}'s last messages |`);
     L.push(`| \`details/03-timeline.md\` | all ${t.events.length} actions ${F} took, in order, and every command's output |`);
     if (g.isRepo) {

@@ -60,7 +60,7 @@ If you start Claude in your home folder and work on several projects, Twinjet ta
 ## Why you can trust a handoff
 
 - **No AI writes it.** It uses none of your limit, so it works at 100%.
-- **Every line says where it came from:** `[observed]`, `[you said]` or `[claude said]`. Claims are never shown as facts.
+- **Every line says where it came from:** `[observed]`, `[user said]` or `[claude said]`. Claims are never shown as facts.
 - **A test counts as passed only with a real exit code.** `npm test | tail` hides failures, so it is marked as unproven.
 - **You can read it first:** `twinjet handoff --preview` shares nothing.
 

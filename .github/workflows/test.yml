@@ -1,0 +1,31 @@
+name: test
+on:
+  push:
+    branches: [main, "v*"]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, node: 22 }
+          - { os: ubuntu-latest, node: 26 }
+          - { os: macos-latest, node: 26 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: "${{ matrix.node }}" }
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y zsh fish
+      - run: npm test
+      - name: The packed version runs
+        run: |
+          npm i -g "$(npm pack --silent | tail -1)"
+          twinjet --version && twinjet help && cd "$(mktemp -d)" && twinjet status

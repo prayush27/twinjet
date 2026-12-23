@@ -1,4 +1,4 @@
-// Ported from spike/handoff.py SECRET_PATTERNS.
+// Works by pattern, so an unusual secret can slip through.
 const PATTERNS: [RegExp, string][] = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "[REDACTED PRIVATE KEY]"],
   [/\b(sk-(?:ant-|proj-)?[A-Za-z0-9_\-]{20,})/g, "[REDACTED API KEY]"],

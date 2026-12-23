@@ -15,8 +15,8 @@ import { readLedger, updateLedger, type Home } from "./ledger.ts";
 import { ensureDirs, paths } from "./paths.ts";
 import { cleanUp } from "./clean.ts";
 import { endsIdle } from "./idle.ts";
-import { projectRoot, startCwd, workFolder } from "./project.ts";
-import { askKey, readLaunch, updateLaunch, type Ask, type LaunchState } from "./state.ts";
+import { notAProject, projectRoot, startCwd, workFolder } from "./project.ts";
+import { askKey, dueQuestion, readLaunch, updateLaunch, type Ask, type LaunchState } from "./state.ts";
 import { restoreTerminal, stopChild } from "./terminal.ts";
 import { rolloutFiles } from "./usage.ts";
 import { logError, readRuns, real, when } from "./util.ts";
@@ -111,7 +111,6 @@ export async function runEngine(first: Engine, argv: string[], io: Io = {}, star
     const cwd = process.cwd();
     const base: Launch = { engine: e, args: argv, cwd };
     const resumes = flag(argv, ["-r", "--resume", "-c", "--continue", "--session-id", "--from-pr"]) || argv[0] === "resume";
-    if (!interactive) return base;
     if (!argv.length) {
       const w = waitingHome(e, cwd);
       if (w && !off(w.root, cwd)) {
@@ -150,7 +149,7 @@ export async function runEngine(first: Engine, argv: string[], io: Io = {}, star
   };
 
   try {
-    if (!start && passesThrough(first, argv)) return await plain();
+    if (!start && (!interactive || passesThrough(first, argv))) return await plain(); // piped or redirected: nobody can answer a question
     try { ensureDirs(); } catch (e) {
       logError("dirs", e);
       say(`Twinjet can't write to ${paths().home}; running ${label(first)} without it.`);
@@ -198,14 +197,20 @@ export async function runEngine(first: Engine, argv: string[], io: Io = {}, star
       let ask: Ask | undefined;
       const r = await run(engine, args, childEnv, cwd, (c) => {
         let busy = false, refused = 0;
+        let late: { turn: number; ask: Ask } | undefined;
         const timer = setInterval(async () => {
           if (busy) return;
           const s = readLaunch(launchId);
-          if (!s?.ask || s.busy || s.updatedAt === refused) return;
+          if (!s || s.busy || s.updatedAt === refused) return;
+          // Claude reports its usage a moment after the reply ends, so look again shortly after the hook did.
+          // Never later than that: a question must not appear while the user is typing.
+          if (!s.ask && s.turns && Date.now() - s.updatedAt < 10_000) { const a = dueQuestion(s, threshold, s.updatedAt); if (a) late = { turn: s.updatedAt, ask: a }; }
+          const due = s.ask ?? (late?.turn === s.updatedAt ? late.ask : undefined);
+          if (!due) return;
           busy = true;
           if (!ready(s, io.settleMs ?? 1500)) {}
-          else if (!worthAsking(s, s.ask, engine, env)) refused = s.updatedAt; // look again after the next turn
-          else { ask = s.ask; clearInterval(timer); await stopChild(c); }
+          else if (!worthAsking(s, due, engine, env)) refused = s.updatedAt; // look again after the next turn
+          else { ask = due; clearInterval(timer); await stopChild(c); }
           busy = false;
         }, io.pollMs ?? 500);
         return () => clearInterval(timer);
@@ -241,15 +246,17 @@ export async function runEngine(first: Engine, argv: string[], io: Io = {}, star
         continue;
       }
       if (ask.kind === "switch") {
+        // one answer covers every window that is over the line now, so a no isn't followed by the same question
+        for (const [window, w] of [["5-hour", s!.fiveHour], ["weekly", s!.sevenDay]] as const) if (w && w.pct >= threshold) asked.push(askKey(engine, { window, ...w }));
         asked.push(askKey(engine, ask));
         say(`${label(engine)} is at ${Math.round(ask.pct)}% of its ${ask.window} limit (resets ${when(ask.resetsAt)}).`);
       }
       const b = budget(to);
       say(`${label(to)} budget left: ${b ? `${Math.max(0, Math.round(100 - b.pct))}%` : "unknown"}`);
-      say(`Saying yes shares this project with ${maker(to)}.`);
-      const goingHome = home && ask.kind === "manual";
-      const yes = await askYesNo(`${goingHome ? "Go back" : "Continue"} in ${label(to)}? [y/n]`, input, output);
-      next = yes ? withOptions(await cross(engine, { ...here, resetsAt: ask.kind === "switch" ? ask.resetsAt : undefined }, ask.kind === "switch" ? "limit" : "choice", { live: true, back: goingHome ? { home, root: next.root ?? projectRoot(cwd) } : undefined })) ?? reopen : reopen;
+      const work = next.root ?? projectRoot(engine === "claude" ? workFolder(parseClaudeTranscript(here.transcriptPath, cwd), cwd) : cwd);
+      say(`Saying yes shares ${notAProject(work) ? "this conversation" : `your work on ${path.basename(work)}`} with ${maker(to)}.`);
+      const yes = await askYesNo(`${home ? "Go back" : "Continue"} in ${label(to)}? [y/n]`, input, output);
+      next = yes ? withOptions(await cross(engine, { ...here, resetsAt: ask.kind === "switch" ? ask.resetsAt : undefined }, ask.kind === "switch" ? "limit" : "choice", { live: true, root: work, back: home && { home, root: work } })) ?? reopen : reopen;
     }
   } finally {
     process.removeListener("SIGINT", onInt);

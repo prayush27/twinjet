@@ -36,7 +36,7 @@ function git(cwd: string, args: string[], env = cleanEnv(), timeout = 20000): st
 function open(cwd: string): { root: string; dir: string; env: NodeJS.ProcessEnv; repoGit?: string } | undefined {
   const top = git(cwd, ["rev-parse", "--show-toplevel"])?.trim();
   const root = top || real(cwd);
-  if (!top && (root === real(os.homedir()) || root === path.parse(root).root)) return undefined; // never photograph a home folder
+  if ((real(os.homedir()) + path.sep).startsWith(real(root).replace(/\/$/, "") + path.sep)) return undefined; // never photograph a home folder
   ensureDirs();
   const dir = path.join(paths().snapshots, projectKey(root));
   if (!fs.existsSync(path.join(dir, "HEAD"))) {

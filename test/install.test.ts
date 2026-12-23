@@ -33,6 +33,19 @@ test("lines the user adds after the block survive uninstall, and a linked rc fil
   assert.ok(fs.lstatSync(rc.file).isSymbolicLink());
 });
 
+test("a line added after the block never joins the one before it", () => {
+  const rc = zsh(tmp());
+  fs.writeFileSync(rc.file, "one"); install(rc); fs.appendFileSync(rc.file, "two\n"); uninstall(rc);
+  assert.equal(fs.readFileSync(rc.file, "utf8"), "one\ntwo\n");
+});
+
+test("bash on a Mac: uses the startup file that already exists instead of hiding it", { skip: process.platform !== "darwin" }, () => {
+  const home = tmp(), rc = () => path.basename(rcFor({ SHELL: "/bin/bash", HOME: home })!.file);
+  assert.equal(rc(), ".bash_profile");
+  fs.writeFileSync(path.join(home, ".profile"), "x\n");
+  assert.equal(rc(), ".profile");
+});
+
 test("claude still works after Twinjet itself is gone, and arguments pass through unchanged", () => {
   for (const [shell, sh] of [["/bin/zsh", "zsh"], ["/bin/bash", "bash"]]) {
     if (!fs.existsSync(shell)) continue;

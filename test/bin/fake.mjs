@@ -1,5 +1,5 @@
 // Fake claude and codex for tests. FAKE_PLAN is a JSON list with one step per launch, whichever engine starts:
-// { user, say, edit: [file, text], pct, resetIn, event, background, exitAfter, exit, turns: 0 }. No exitAfter: wait to be stopped.
+// { user, say, edit: [file, text], pct, week (weekly pct), resetIn, event, background, exitAfter, exit, turns: 0 }. No exitAfter: wait to be stopped.
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -31,8 +31,9 @@ if (cmd === "claude") {
     if (abs) line(file, { type: "assistant", timestamp: now(), cwd, message: { content: [{ type: "tool_use", id: "t1", name: "Edit", input: { file_path: abs } }] } }),
       line(file, { type: "user", timestamp: now(), cwd, message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] } });
     line(file, { type: "assistant", timestamp: now(), cwd, message: { content: [{ type: "text", text: step.say ?? "done" }], usage: { input_tokens: 5, cache_read_input_tokens: step.tokens ?? 1000 } } });
-    if (s.statusLine) spawnSync("sh", ["-c", s.statusLine.command], { input: JSON.stringify({ session_id: id, cwd, transcript_path: file, ...(step.pct ? { rate_limits: { five_hour: { used_percentage: step.pct, resets_at: reset } } } : {}) }) });
+    const usage = () => s.statusLine && spawnSync("sh", ["-c", s.statusLine.command], { input: JSON.stringify({ session_id: id, cwd, transcript_path: file, ...(step.pct ? { rate_limits: { five_hour: { used_percentage: step.pct, resets_at: reset }, ...(step.week ? { seven_day: { used_percentage: step.week, resets_at: reset + 90000 } } : {}) } } : {}) }) });
     hook(step.event ?? "Stop", { last_assistant_message: step.say ?? "done", background_tasks: step.background ? [{}] : [], ...(step.event ? { error: "rate_limit" } : {}) });
+    nap(300); usage(); // the real Claude Code reports usage just after the reply has ended, not before
   }
 } else {
   line(e.FAKE_LOG, log);
