@@ -236,7 +236,7 @@ export async function runEngine(first: Engine, argv: string[], io: Io = {}, star
         return r.code;
       }
 
-      restoreTerminal(output);
+      restoreTerminal(output, engine);
       await dropTyped(input);
       const again = engine === first ? kept : [];
       if (engine === first && dropped.length) say(`If ${label(engine)} reopens, it will be without: ${dropped.join(" ")}`);
