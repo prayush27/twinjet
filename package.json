@@ -35,7 +35,7 @@
   "scripts": {
     "build": "tsc",
     "prepack": "tsc",
-    "test": "node --test test/"
+    "test": "node --test \"test/*.test.ts\""
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

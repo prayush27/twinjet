@@ -22,15 +22,28 @@ export function readLedger(root: string): Ledger {
   try { l = JSON.parse(fs.readFileSync(fileFor(root), "utf8")); } catch {}
   return { root: real(root), seen: l?.seen ?? {}, share: l?.share ?? {}, briefed: l?.briefed ?? {}, home: l?.home };
 }
-// Reads right before writing. shortcut: two engines finishing a turn in the same millisecond can lose one note; add a lock if that shows up.
+// One writer at a time: the hook's process and the one around the CLI both write here, and a lost note could be the way back.
+function locked<T>(file: string, f: () => T): T {
+  const lock = `${file}.lock`, until = Date.now() + 2000;
+  for (;;) {
+    try { fs.closeSync(fs.openSync(lock, "wx")); break; } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      if (Date.now() > until) break; // left behind by a process that was killed: writing takes a millisecond, not two seconds
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
+  try { return f(); } finally { fs.rmSync(lock, { force: true }); }
+}
 export function updateLedger(root: string, f: (l: Ledger) => void): Ledger {
   ensureDirs();
-  const l = readLedger(root);
-  f(l);
-  const tmp = `${fileFor(root)}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(l, null, 2) + "\n");
-  fs.renameSync(tmp, fileFor(root));
-  return l;
+  return locked(fileFor(root), () => {
+    const l = readLedger(root);
+    f(l);
+    const tmp = `${fileFor(root)}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(l, null, 2) + "\n");
+    fs.renameSync(tmp, fileFor(root));
+    return l;
+  });
 }
 export function allLedgers(): Ledger[] {
   let names: string[] = [];

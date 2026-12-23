@@ -80,7 +80,7 @@ export async function runTap(stdin: string, env: NodeJS.ProcessEnv): Promise<str
     if (cmd) {
       // shortcut: under heavy load spawn can fail; status line then shows only Twinjet's banner for one refresh
       const r = spawnSync("sh", ["-c", cmd], { input: stdin, env, timeout: 5000, encoding: "utf8" });
-      if (!r.error) user = r.stdout ?? "";
+      user = r.stdout ?? ""; // keep the output even on an error: a command that ignores its input gives EPIPE on Linux
     }
   } catch (e) {
     logError("tap", e);
