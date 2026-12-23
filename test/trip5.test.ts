@@ -25,3 +25,15 @@ test("the question names the project it is about to share", async () => {
   const r = await world().go("claude", [{ user: "x", pct: 96 }, { exitAfter: 0 }], "n");
   assert.match(r.text, /shares your work on shop with OpenAI/);
 });
+
+test("Claude may read this handoff without asking, and nothing else is opened up", async () => {
+  const w = world();
+  await w.go("claude", [{ user: "Build", pct: 96 }, { user: "k", exitAfter: 300 }], "y");
+  const r = await w.go("claude", [{ exitAfter: 0 }], "y");
+  const allow = JSON.parse(val(r.calls[0], "--settings")).permissions.allow;
+  const dir = r.calls[0].argv.at(-1)!.match(/(\/\S+)\/HANDOFF\.md/)![1];
+  assert.equal(allow[0], `Read(/${dir}/**)`);
+  assert.ok(allow.length === 2 && allow.every((x: string) => x.startsWith("Read(//") && x.includes("/handoffs/shop-")));
+  const plain = await world().go("claude", [{ exitAfter: 0 }]);
+  assert.equal(JSON.parse(val(plain.calls[0], "--settings")).permissions, undefined);
+});

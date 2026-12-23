@@ -6,9 +6,10 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { ensureDirs, paths } from "./paths.ts";
+import { redact } from "./redact.ts";
 import { logError, real } from "./util.ts";
 
-const SECRET_FILES = [".env", ".env.*", "!.env.example", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*", ".npmrc", ".netrc", "credentials.json"];
+const SECRET_FILES = [".env", ".env.*", "!.env.example", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*", ".npmrc", ".netrc", "credentials.json", ".envrc", "*.tfvars", "*.tfstate", ".git-credentials", ".pypirc", "*.pfx", "*.jks", "*.keystore", "*.kdbx"];
 const GLOBS = SECRET_FILES.filter((f) => !f.startsWith("!"));
 export const isSecretFile = (f: string) => { const b = path.basename(f); return b !== ".env.example" && GLOBS.some((g) => new RegExp("^" + g.replace(/\./g, "\\.").replace(/\*/g, ".*") + "$").test(b)); };
 // Everything in the repo except files that usually hold secrets, even when they are tracked.
@@ -79,6 +80,11 @@ export function takeSnapshot(cwd: string): string | undefined {
   }
 }
 
+// Submodules with uncommitted work: a snapshot of the outer repo can't say when that work was done.
+export function dirtySubmodules(cwd: string): string[] {
+  return (git(cwd, ["status", "--porcelain=v2", "-z"]) ?? "").split("\0").flatMap((l) => { const m = l.match(/^1 \S+ S(?:.M.|..U) (?:\S+ ){5}(.+)$/); return m ? [m[1]] : []; });
+}
+
 export function changesBetween(cwd: string, before: string, after: string): Changes | undefined {
   try {
     const s = open(cwd);
@@ -90,7 +96,7 @@ export function changesBetween(cwd: string, before: string, after: string): Chan
     const files: Change[] = [];
     for (let i = 0; i + 1 < parts.length; i += 2) files.push({ status: parts[i], file: parts[i + 1] });
     const stat = git(s.root, [...base, "--stat", before, after, ...NO_SECRETS], s.env) ?? "";
-    let diff = git(s.root, [...base, before, after, ...NO_SECRETS], s.env) ?? "";
+    let diff = redact(git(s.root, [...base, before, after, ...NO_SECRETS], s.env) ?? ""); // before the cut: half a key no longer looks like one
     if (diff.length > MAX_DIFF) diff = diff.slice(0, MAX_DIFF) + "\n[diff truncated]";
     return { files, stat: stat.trimEnd(), diff };
   } catch (e) {

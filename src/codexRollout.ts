@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { paths } from "./paths.ts";
+import { samePlace } from "./project.ts";
 import { isTwinjetPrompt, real } from "./util.ts";
 import { rolloutFiles } from "./usage.ts";
 import type { Window } from "./tap.ts";
@@ -53,7 +54,7 @@ function startedIn(f: string, want: string): boolean {
       }
     } finally { fs.closeSync(fd); }
     const meta = JSON.parse(Buffer.concat(chunks).toString("utf8"))?.payload;
-    return typeof meta?.cwd === "string" && real(meta.cwd) === want;
+    return typeof meta?.cwd === "string" && samePlace(meta.cwd, want);
   } catch { return false; }
 }
 

@@ -78,11 +78,12 @@ export function userNotify(): string[] | undefined | null {
 }
 
 // Settings for this one launch only. Nothing is written to either CLI's own config.
-export function launchWiring(e: Engine, cwd: string): { args: string[]; env: Record<string, string>; warn?: string } {
+// `reads`: handoff folders Claude may read without asking, since they are outside the project. Codex can read them already.
+export function launchWiring(e: Engine, cwd: string, reads: string[] = []): { args: string[]; env: Record<string, string>; warn?: string } {
   if (e === "claude") {
     const user = userStatusLine(cwd);
     const hook = [{ hooks: [{ type: "command", command: self("hook", "claude"), timeout: 10 }] }];
-    const settings = { statusLine: { type: "command", command: self("tap"), padding: user?.padding ?? 0 }, hooks: { SessionStart: hook, UserPromptSubmit: hook, Stop: hook, StopFailure: hook } };
+    const settings = { statusLine: { type: "command", command: self("tap"), padding: user?.padding ?? 0 }, hooks: { SessionStart: hook, UserPromptSubmit: hook, Stop: hook, StopFailure: hook }, ...(reads.length ? { permissions: { allow: reads.map((d) => `Read(/${d}/**)`) } } : {}) };
     return { args: ["--settings", JSON.stringify(settings)], env: user ? { TWINJET_USER_STATUSLINE: user.command } : {} };
   }
   const theirs = userNotify();

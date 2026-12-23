@@ -22,6 +22,8 @@ export function sessionFile(e: Engine, s: { sessionId: string; launchCwd: string
   return fs.existsSync(f) ? f : undefined;
 }
 
+export const sessionIdOf = (file: string) => path.basename(file).match(/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/i)?.[1];
+
 const newest = (e: Engine, root: string) => (e === "claude" ? claudeSessionsIn(root) : codexSessionsIn(root, Date.now() - OLD))[0];
 
 // Notes what this engine knows right now. Runs after every turn, so closing the terminal loses nothing.

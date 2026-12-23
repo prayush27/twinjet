@@ -32,7 +32,10 @@ test("a session over two projects gives each one only its own part", () => {
 });
 
 test("a prompt or tool call that has no reply yet is not idle", () => {
-  assert.equal(endsIdle("claude", jsonl([says("1", "done"), { type: "ai-title" }])), true);
+  const hooked = { type: "system", subtype: "stop_hook_summary" };
+  assert.equal(endsIdle("claude", jsonl([says("1", "done"), hooked, { type: "ai-title" }])), true);
+  assert.equal(endsIdle("claude", jsonl([says("1", "done"), { type: "ai-title" }])), "hooks"); // the user's Stop hooks may still be running
+  assert.equal(endsIdle("claude", jsonl([says("1", "done"), hooked, user("2", "Stop hook feedback: tests fail", { isMeta: true })])), false);
   assert.equal(endsIdle("claude", jsonl([says("1", "done"), user("2", "next thing")])), false);
   assert.equal(endsIdle("claude", jsonl([edits("1", "/a")])), false);
   assert.equal(endsIdle("claude", jsonl([says("1", "done"), user("2", "<bash-input>twinjet switch</bash-input>")])), true);

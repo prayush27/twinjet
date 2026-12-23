@@ -2,7 +2,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { redact } from "./redact.ts";
-import { NO_SECRETS } from "./snapshot.ts";
+import { isSecretFile, NO_SECRETS } from "./snapshot.ts";
+import { notAProject } from "./project.ts";
 
 const MAX_DIFF = 60_000;
 const MAX_TEST_OUT = 200_000;
@@ -24,6 +25,8 @@ export function gitInfo(cwd: string, sinceIso?: string, untilIso?: string): GitI
   if (sh(["git", "rev-parse", "--is-inside-work-tree"], cwd).code !== 0) return { isRepo: false };
   // stdout only, and nothing on failure (e.g. `git diff HEAD` in a repo with no commits)
   const g = (...a: string[]) => { const r = sh(["git", ...a], cwd, 60000, { stderr: false }); return r.code === 0 ? r.out : ""; };
+  const root = g("rev-parse", "--show-toplevel").trim();
+  if (!root || notAProject(root)) return { isRepo: false }; // dotfiles kept in git at home: everything in there is private
   const fmt = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
   // no commits yet: HEAD doesn't exist, so show what is staged
   const base = sh(["git", "rev-parse", "--verify", "-q", "HEAD"], cwd).code === 0 ? "HEAD" : "--cached";
@@ -32,7 +35,7 @@ export function gitInfo(cwd: string, sinceIso?: string, untilIso?: string): GitI
   const lines = (s: string) => s.split("\n").filter(Boolean);
   return {
     isRepo: true,
-    root: g("rev-parse", "--show-toplevel").trim(),
+    root,
     branch: g("branch", "--show-current").trim() || "(detached)",
     status: g("status", "--short", "--branch").trimEnd(),
     stat: g("diff", ...fmt, base, "--stat").trimEnd(),
@@ -105,6 +108,7 @@ export function findMarkers(cwd: string, git: GitInfo): [file: string, text: str
     else if (line.startsWith("+") && MARKER.test(line)) found.push([cur, line.slice(1).trim()]);
   }
   for (const u of git.untracked) {
+    if (isSecretFile(u)) continue;
     try {
       const p = join(cwd, u);
       const st = lstatSync(p);
@@ -139,8 +143,8 @@ export function projectFacts(cwd: string): string[] {
       facts.push(`**${f}** (first 40 lines):\n\`\`\`\n${head}\n\`\`\``);
     }
   }
-  const ls = sh(["git", "ls-files"], cwd);
-  const files = ls.code === 0 ? ls.out.split("\n").filter(Boolean) : [];
+  const top = sh(["git", "rev-parse", "--show-toplevel"], cwd, 10000, { stderr: false }), ls = sh(["git", "ls-files"], cwd);
+  const files = top.code === 0 && !notAProject(top.out.trim()) && ls.code === 0 ? ls.out.split("\n").filter(Boolean) : [];
   if (files.length) facts.push(`Tracked files (${files.length}${files.length > 400 ? ", first 400" : ""}):\n\`\`\`\n${files.slice(0, 400).join("\n")}\n\`\`\``);
   return facts.map(redact);
 }

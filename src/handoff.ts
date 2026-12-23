@@ -9,7 +9,7 @@ import { findCodexSession, parseCodexRollout, patchFiles } from "./codexRollout.
 import { sh, gitInfo, runTests, findMarkers, projectFacts } from "./evidence.ts";
 import { usedSkills } from "./skills.ts";
 import { guards, projectBrief, rulesFor } from "./project.ts";
-import { changesBetween, isSecretFile, takeSnapshot, type Changes } from "./snapshot.ts";
+import { changesBetween, dirtySubmodules, isSecretFile, takeSnapshot, type Changes } from "./snapshot.ts";
 import { BACK, MARK, TAKEOVER, real, type Why } from "./util.ts";
 import { label, type Engine } from "./engines.ts";
 
@@ -91,7 +91,8 @@ function packDir(name: string, outDir?: string): string {
     fs.mkdirSync(path.join(resolved, "details"), { recursive: true });
     return resolved;
   }
-  const base = path.join(paths().handoffs, name);
+  // plain names only: the path goes into a prompt and a permission rule, where a space or a bracket would break it
+  const base = path.join(paths().handoffs, name.replace(/[^\p{L}\p{N}._-]/gu, "_"));
   for (let i = 1; ; i++) {
     const d = i === 1 ? base : `${base}-${i}`;
     try { fs.mkdirSync(d); } catch (e) { if ((e as NodeJS.ErrnoException).code === "EEXIST") continue; throw e; }
@@ -249,6 +250,7 @@ export async function buildHandoff(opts: {
   const committed = (c: string) => { const h = c.split(" ")[0]; return own.some((x) => x.startsWith(h) || h.startsWith(x)); };
   // Before the tests run: they can write files of their own.
   const away = opts.since?.tree ? awayChanges(cwd, opts.since.tree) : undefined;
+  const modules = away ? dirtySubmodules(cwd) : [];
   const brief = projectBrief(from, cwd, { sessionId: t.id, summary: t.summary, slug: t.slug, said: t.user });
   const tests = await runTests(cwd, opts.runTests);
   const ran = !!tests.cmd && !tests.skipped;
@@ -289,6 +291,7 @@ export async function buildHandoff(opts: {
         if (buf.length < 60_000 && !buf.includes(0)) bodies.push(`\n===== NEW FILE: ${u} =====\n` + buf.toString("utf8"));
       } catch {}
     }
+    if (g.untracked.length > 30) bodies.push(`\n===== ${g.untracked.length - 30} more new files are not copied here. Names: details/05-git.md =====\n`);
     W("04-changes.diff", (g.diff || "(no changes to tracked files)\n") + bodies.join(""));
     const recent = sh(["git", "log", "-10", "--format=%h %ad %s", "--date=short"], cwd, 30000, { stderr: false }).out.trimEnd();
     W("05-git.md", `# Git\n\nBranch: \`${g.branch}\`\n\n## Status\n${code(g.status)}\n\n## Diff summary\n${code(g.stat || "(none)")}\n\n## New untracked files\n` +
@@ -318,7 +321,8 @@ export async function buildHandoff(opts: {
       A.push("");
     }
     if (!away) return [...A, `- Twinjet has no snapshot from when you left, so it can't separate new changes from old ones. Compare with \`details/04-changes.diff\` and \`details/05-git.md\`.\n`];
-    if (!away.files.length) return [...A, "- **[observed]** No files changed.\n"];
+    if (modules.length) A.push(`- **[observed]** These submodules have uncommitted changes, and Twinjet can't tell when they were made. Run \`git status\` and \`git diff\` inside them: ${some(modules.map((x) => `\`${x}\``), 10, "see `git status`")}`);
+    if (!away.files.length) return [...A, modules.length ? "- **[observed]** No other files changed.\n" : "- **[observed]** No files changed.\n"];
     const word: Record<string, string> = { A: "new", D: "deleted" };
     const show = (l: Changes["files"], n: number) => some(l.map((c) => `\`${c.file}\`${word[c.status] ? ` (${word[c.status]})` : ""}`), n, "see `details/00-while-you-were-away.diff`");
     const by = away.files.filter((c) => theirs.has(real(path.join(rootDir, c.file))));
@@ -488,7 +492,7 @@ export async function buildHandoff(opts: {
     `${MARK} ${F} worked on this project${opts.since ? " since you last saw it" : " before you"} (last active ${ts(lastAt) || "recently"}). This is background information, not a request.`,
     lastAsk ? `The user's last message to ${F}: "${clip(lastAsk.replace(/\s+/g, " "), 500)}"` : "",
     lastSaid ? `${F}'s last message (a claim, not proof): "${clip(lastSaid.replace(/\s+/g, " "), 900)}"` : "",
-    away?.files.length ? `Files that changed since you last saw them: ${some(away.files.map((c) => c.file), 25, "see the diff")}. Read them again before you rely on what you remember.` : away ? "No files changed since you last saw them." : "",
+    away?.files.length ? `Files that changed since you last saw them: ${some(away.files.map((c) => c.file), 25, "see the diff")}. Read them again before you rely on what you remember.` : away && !modules.length ? "No files changed since you last saw them." : "",
     `Full details: ${dir}/HANDOFF.md${opts.knowsProject ? "" : `. What ${F} knows about the project: ${dir}/PROJECT.md. Read both before the first change`}.`,
   ].filter(Boolean).join("\n"));
   write(path.join(dir, "prompt.txt"), prompt);
@@ -500,7 +504,7 @@ export async function buildHandoff(opts: {
 function awayChanges(cwd: string, before: string): Changes | undefined {
   const after = takeSnapshot(cwd);
   const c = after && changesBetween(cwd, before, after);
-  return c ? { ...c, diff: redact(c.diff) } : undefined;
+  return c || undefined;
 }
 
 // Files `to` read or edited earlier: it will remember their old text.

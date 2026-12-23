@@ -8,6 +8,7 @@ import { codexSessionsIn, parseCodexRollout } from "./codexRollout.ts";
 import { label, type Engine } from "./engines.ts";
 import { sh } from "./evidence.ts";
 import { paths } from "./paths.ts";
+import { loadConfig, neverHere } from "./config.ts";
 import { redact } from "./redact.ts";
 import { real } from "./util.ts";
 
@@ -113,7 +114,9 @@ export function memoryNotes(cwd: string): { name: string; text: string; age: str
   const forms = [root, "~" + root.slice(real(os.homedir()).length)].map((x) => new RegExp(x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![\\w-])"));
   const above = parents(root).flatMap((d) => mdFiles(path.join(paths().claudeHome, "projects", claudeSlug(d), "memory")))
     .filter((f) => { const t = read(f); return path.basename(f) !== "MEMORY.md" && /^\s*type:\s*project\s*$/m.test(t) && forms.some((r) => r.test(t)); });
-  return [...mdFiles(dir), ...above].map((f) => ({ name: above.includes(f) ? path.basename(f) : path.relative(dir, f), text: read(f).trim(), age: day((() => { try { return fs.statSync(f).mtime.toISOString(); } catch { return ""; } })()) }))
+  // Folders whose names differ only in punctuation or non-English letters share one notes folder: then we can't tell whose notes these are.
+  const shared = [...new Set((() => { try { return fs.readdirSync(path.dirname(dir)).filter((n) => n.endsWith(".jsonl")); } catch { return []; } })().map((n) => startCwd(path.join(path.dirname(dir), n))))].some((c) => c !== undefined && real(c) !== root && claudeSlug(real(c)) === claudeSlug(root));
+  return [...(shared ? [] : mdFiles(dir)), ...above].map((f) => ({ name: above.includes(f) ? path.basename(f) : path.relative(dir, f), text: read(f).trim(), age: day((() => { try { return fs.statSync(f).mtime.toISOString(); } catch { return ""; } })()) }))
     .filter((n) => n.text).sort((a, b) => (a.name === "MEMORY.md" ? -1 : b.name === "MEMORY.md" ? 1 : a.age < b.age ? 1 : -1));
 }
 
@@ -149,14 +152,31 @@ export function startCwd(file: string): string | undefined {
   } catch { return undefined; }
 }
 
+// Did this session work in a folder where the user turned Twinjet off?
+export function offLimits(s: Pick<ClaudeSession, "events"> | undefined, root: string): boolean {
+  if (!s || !loadConfig().neverHandoff.length) return false;
+  const dirs = new Set(s.events.flatMap((e) => { const p = e.input.file_path ?? e.input.notebook_path; return typeof p === "string" && path.isAbsolute(p) ? [path.dirname(p)] : e.cwd ? [e.cwd] : []; }));
+  return [...dirs].some((d) => inside(real(d), real(root)) && neverHere(d));
+}
+
+const rootCache = new Map<string, string>();
+const rootOf = (dir: string) => { let r = rootCache.get(dir); if (r === undefined) rootCache.set(dir, (r = projectRoot(dir))); return r; };
+// Is `dir` this project, or a folder inside the same repo?
+export const samePlace = (dir: string, want: string) => { const d = real(dir); return d === want || (inside(d, want) && fs.existsSync(path.join(want, ".git")) && rootOf(d) === want); };
+
+// Claude sessions started in this project, newest first. In a repo, a session started in a subfolder counts too.
 export function claudeSessionsIn(cwd: string): { f: string; m: number }[] {
-  const dir = path.join(paths().claudeHome, "projects", claudeSlug(real(cwd)));
+  const all = path.join(paths().claudeHome, "projects"), want = real(cwd), slug = claudeSlug(want);
+  let dirs = [slug];
+  if (!notAProject(want) && fs.existsSync(path.join(want, ".git"))) try { dirs = fs.readdirSync(all).filter((d) => d === slug || d.startsWith(slug + "-")); } catch {}
+  return dirs.flatMap((d) => sessionsInFolder(path.join(all, d), want)).sort((a, b) => b.m - a.m);
+}
+function sessionsInFolder(dir: string, want: string): { f: string; m: number }[] {
   let names: string[] = [];
   try { names = fs.readdirSync(dir).filter((n) => n.endsWith(".jsonl")); } catch {}
-  const want = real(cwd);
   // two folders can share one name here (my-app and my/app), so the session itself must agree
-  const mine = (f: string) => { const c = startCwd(f); return c === undefined || real(c) === want; };
-  return names.flatMap((n) => { try { const st = fs.statSync(path.join(dir, n)); return st.size && mine(path.join(dir, n)) ? [{ f: path.join(dir, n), m: st.mtimeMs }] : []; } catch { return []; } }).sort((a, b) => b.m - a.m);
+  const mine = (f: string) => { const c = startCwd(f); return c === undefined || samePlace(c, want); };
+  return names.flatMap((n) => { try { const st = fs.statSync(path.join(dir, n)); return st.size && mine(path.join(dir, n)) ? [{ f: path.join(dir, n), m: st.mtimeMs }] : []; } catch { return []; } });
 }
 
 // The folders above a project, up to and including home. Empty for projects outside home.
@@ -224,7 +244,7 @@ export function pastSessions(engine: Engine, cwd: string, skipId?: string): Past
     if (skipId && f.includes(skipId)) continue;
     try { if (fs.statSync(f).size > MAX_TRANSCRIPT) continue; } catch { continue; }
     const s = engine === "claude" ? parseClaudeTranscript(f, cwd) : parseCodexRollout(f);
-    if (!s.user.length) continue; // nobody typed anything: a script or an empty start
+    if (!s.user.length || ("events" in s && offLimits(s, cwd))) continue; // nobody typed anything: a script or an empty start
     const last = s.assistant.at(-1)?.[1] ?? "";
     const c = "edited" in s ? { title: s.title, recap: s.recap?.[1], edits: s.edited.length } : { title: undefined, recap: undefined, edits: s.patched.length };
     out.push({ id: path.basename(f, ".jsonl"), when: s.end ?? "", title: redact(c.title ?? clip(flat(s.user[0][1]), 80)), asked: redact(flat(s.user[0][1])),

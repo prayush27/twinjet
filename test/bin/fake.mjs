@@ -33,6 +33,7 @@ if (cmd === "claude") {
     line(file, { type: "assistant", timestamp: now(), cwd, message: { content: [{ type: "text", text: step.say ?? "done" }], usage: { input_tokens: 5, cache_read_input_tokens: step.tokens ?? 1000 } } });
     const usage = () => s.statusLine && spawnSync("sh", ["-c", s.statusLine.command], { input: JSON.stringify({ session_id: id, cwd, transcript_path: file, ...(step.pct ? { rate_limits: { five_hour: { used_percentage: step.pct, resets_at: reset }, ...(step.week ? { seven_day: { used_percentage: step.week, resets_at: reset + 90000 } } : {}) } } : {}) }) });
     hook(step.event ?? "Stop", { last_assistant_message: step.say ?? "done", background_tasks: step.background ? [{}] : [], ...(step.event ? { error: "rate_limit" } : {}) });
+    if (!step.noSummary) line(file, { type: "system", subtype: "stop_hook_summary", timestamp: now(), cwd }); // so does the real one, once its Stop hooks have ended
     nap(300); usage(); // the real Claude Code reports usage just after the reply has ended, not before
   }
 } else {
